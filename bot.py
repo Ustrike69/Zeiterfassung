@@ -29,7 +29,7 @@ logging.basicConfig(
 )
 logger = logging.getLogger(__name__)
 
-TOKEN = "REDACTED"
+TOKEN = os.environ.get("TELEGRAM_BOT_TOKEN", "")
 ADMIN_IDS: set[int] = set()  # wird aus TELEGRAM_ADMIN_IDS (Env) oder DB geladen
 
 # ── Wizard state ──────────────────────────────────────────────────────────────
