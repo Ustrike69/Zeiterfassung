@@ -753,9 +753,13 @@ def _get_uncontoured_days(user_id: int, year: int) -> set:
 # -------------------------
 
 def _calc_retirement(user_id: int):
+    import datetime
     db = connect()
     try:
-        row = db.execute("SELECT birth_date, retirement_age FROM users WHERE id=?", (user_id,)).fetchone()
+        row = db.execute(
+            "SELECT birth_date, retirement_age FROM users WHERE id=?",
+            (user_id,)
+        ).fetchone()
     finally:
         db.close()
     if not row or not row["birth_date"]:
@@ -764,42 +768,65 @@ def _calc_retirement(user_id: int):
         bd = datetime.date.fromisoformat(row["birth_date"])
     except (ValueError, TypeError):
         return None
-    age = int(row["retirement_age"] or 67)
+
+    manual_age = row["retirement_age"]
+    if manual_age is not None:
+        ret_years = int(manual_age)
+        ret_months_extra = 0
+        reform_hint = False
+    else:
+        birth_year = bd.year
+        ret_years = 67
+        if birth_year <= 1964:   ret_months_extra = 0
+        elif birth_year <= 1966: ret_months_extra = 1
+        elif birth_year <= 1968: ret_months_extra = 2
+        elif birth_year <= 1970: ret_months_extra = 3
+        elif birth_year <= 1972: ret_months_extra = 4
+        elif birth_year <= 1974: ret_months_extra = 5
+        else:                    ret_months_extra = 6
+        reform_hint = True
+
+    r_year = bd.year + ret_years
+    r_month = bd.month + ret_months_extra
+    if r_month > 12:
+        r_year += 1
+        r_month -= 12
     try:
-        ret_date = bd.replace(year=bd.year + age)
+        ret_date = bd.replace(year=r_year, month=r_month)
     except ValueError:
-        ret_date = bd.replace(year=bd.year + age, day=28)
+        ret_date = bd.replace(year=r_year, month=r_month, day=28)
+
+    age_label = f"{ret_years} J. {ret_months_extra} M." if ret_months_extra > 0 else str(ret_years)
+
     today = datetime.date.today()
     delta = ret_date - today
     cal_days = delta.days
+
     if cal_days <= 0:
-        return {"retired": True, "retirement_date": ret_date.isoformat(), "age": age}
-    weeks = cal_days // 7
-    # count remaining full years and months
+        return {
+            "retired": True,
+            "retirement_date": ret_date.isoformat(),
+            "age": ret_years,
+            "age_label": age_label,
+            "reform_hint": reform_hint,
+        }
+
     years = 0
     months = 0
     d = today
     while True:
-        try:
-            nxt = d.replace(year=d.year + 1)
-        except ValueError:
-            nxt = d.replace(year=d.year + 1, day=28)
-        if nxt > ret_date:
-            break
-        years += 1
-        d = nxt
+        try:    nxt = d.replace(year=d.year + 1)
+        except: nxt = d.replace(year=d.year + 1, day=28)
+        if nxt > ret_date: break
+        years += 1; d = nxt
     while True:
         m = d.month + 1
         y = d.year + (1 if m > 12 else 0)
         m = m if m <= 12 else 1
-        try:
-            nxt = d.replace(year=y, month=m)
-        except ValueError:
-            nxt = d.replace(year=y, month=m, day=28)
-        if nxt > ret_date:
-            break
-        months += 1
-        d = nxt
+        try:    nxt = d.replace(year=y, month=m)
+        except: nxt = d.replace(year=y, month=m, day=28)
+        if nxt > ret_date: break
+        months += 1; d = nxt
     remaining_days = (ret_date - d).days
     full_weeks = cal_days // 7
     extra = cal_days % 7
@@ -808,12 +835,15 @@ def _calc_retirement(user_id: int):
     for i in range(extra):
         if (start_dow + i) % 7 < 5:
             net_workdays += 1
+
     return {
         "retired": False,
         "retirement_date": ret_date.isoformat(),
-        "age": age,
+        "age": ret_years,
+        "age_label": age_label,
+        "reform_hint": reform_hint,
         "cal_days": cal_days,
-        "weeks": weeks,
+        "weeks": full_weeks,
         "years": years,
         "months": months,
         "days": remaining_days,
@@ -965,15 +995,21 @@ def index():
         _ret_de = _fmt_date_de(retirement["retirement_date"])
         _ret_widget = f"""
     <div class="card" style="margin-bottom:12px;">
-      <div style="color:var(--mu);font-size:11px;font-weight:600;text-transform:uppercase;letter-spacing:.05em;margin-bottom:10px;">{t("dashboard.retirement")} ({t("dashboard.age_label")} {retirement['age']})</div>
+      <div style="color:var(--mu);font-size:11px;font-weight:600;text-transform:uppercase;letter-spacing:.05em;margin-bottom:10px;">{t("dashboard.retirement")} ({t("dashboard.age_label")} {retirement['age_label']})</div>
       <div style="font-size:1.6rem;font-weight:700;letter-spacing:-.02em;line-height:1.15;">{retirement['years']} <span style="font-size:.95rem;font-weight:400;color:var(--mu);">{t("dashboard.years_short")}</span> {retirement['months']} <span style="font-size:.95rem;font-weight:400;color:var(--mu);">{t("dashboard.months_short")}</span> {retirement['days']} <span style="font-size:.95rem;font-weight:400;color:var(--mu);">{t("dashboard.days_short")}</span></div>
       <div class="small" style="margin-top:6px;color:var(--mu);">{t("dashboard.retire_entry")}: <b style="color:var(--tx);">{_ret_de}</b> &nbsp;·&nbsp; {retirement['cal_days']:,} {t("dashboard.cal_days")} &nbsp;·&nbsp; {retirement['net_workdays']:,} {t("dashboard.workdays")} &nbsp;·&nbsp; {retirement['weeks']:,} {t("dashboard.weeks")}</div>
+      {(
+          f'<div style="margin-top:6px;font-size:0.78em;color:var(--mu);">'
+          f'* Rentenalter nach geplanter Rentenreform 2026 (noch nicht in Kraft)'
+          f'</div>'
+          if retirement.get("reform_hint") else ""
+      )}
     </div>"""
     elif retirement and retirement["retired"]:
         _ret_widget = f"""
     <div class="card" style="margin-bottom:12px;">
       <div style="color:var(--mu);font-size:11px;font-weight:600;text-transform:uppercase;letter-spacing:.05em;margin-bottom:6px;">{t("dashboard.retirement")}</div>
-      <div style="font-size:1.1rem;font-weight:600;">{t("dashboard.retired")}</div>
+      <div style="font-size:1.1rem;font-weight:600;">{t("dashboard.retired")} ({t("dashboard.age_label")} {retirement['age_label']})</div>
     </div>"""
     else:
         _ret_widget = ""

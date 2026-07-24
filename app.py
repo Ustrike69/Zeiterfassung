@@ -36,7 +36,7 @@ from blueprints.calendar import calendar_routes_bp
 from blueprints.dev import dev_bp
 
 
-APP_VERSION = "v3.0.15"
+APP_VERSION = "v3.0.16.dev1"
 
 IS_DEV = os.environ.get("ZEITERFASSUNG_DEV_MODE") == "1"
 if IS_DEV:
@@ -2693,9 +2693,13 @@ def _get_uncontoured_days(user_id: int, year: int) -> set:
 # -------------------------
 
 def _calc_retirement(user_id: int):
+    import datetime
     db = connect()
     try:
-        row = db.execute("SELECT birth_date, retirement_age FROM users WHERE id=?", (user_id,)).fetchone()
+        row = db.execute(
+            "SELECT birth_date, retirement_age FROM users WHERE id=?",
+            (user_id,)
+        ).fetchone()
     finally:
         db.close()
     if not row or not row["birth_date"]:
@@ -2704,42 +2708,65 @@ def _calc_retirement(user_id: int):
         bd = datetime.date.fromisoformat(row["birth_date"])
     except (ValueError, TypeError):
         return None
-    age = int(row["retirement_age"] or 67)
+
+    manual_age = row["retirement_age"]
+    if manual_age is not None:
+        ret_years = int(manual_age)
+        ret_months_extra = 0
+        reform_hint = False
+    else:
+        birth_year = bd.year
+        ret_years = 67
+        if birth_year <= 1964:   ret_months_extra = 0
+        elif birth_year <= 1966: ret_months_extra = 1
+        elif birth_year <= 1968: ret_months_extra = 2
+        elif birth_year <= 1970: ret_months_extra = 3
+        elif birth_year <= 1972: ret_months_extra = 4
+        elif birth_year <= 1974: ret_months_extra = 5
+        else:                    ret_months_extra = 6
+        reform_hint = True
+
+    r_year = bd.year + ret_years
+    r_month = bd.month + ret_months_extra
+    if r_month > 12:
+        r_year += 1
+        r_month -= 12
     try:
-        ret_date = bd.replace(year=bd.year + age)
+        ret_date = bd.replace(year=r_year, month=r_month)
     except ValueError:
-        ret_date = bd.replace(year=bd.year + age, day=28)
+        ret_date = bd.replace(year=r_year, month=r_month, day=28)
+
+    age_label = f"{ret_years} J. {ret_months_extra} M." if ret_months_extra > 0 else str(ret_years)
+
     today = datetime.date.today()
     delta = ret_date - today
     cal_days = delta.days
+
     if cal_days <= 0:
-        return {"retired": True, "retirement_date": ret_date.isoformat(), "age": age}
-    weeks = cal_days // 7
-    # count remaining full years and months
+        return {
+            "retired": True,
+            "retirement_date": ret_date.isoformat(),
+            "age": ret_years,
+            "age_label": age_label,
+            "reform_hint": reform_hint,
+        }
+
     years = 0
     months = 0
     d = today
     while True:
-        try:
-            nxt = d.replace(year=d.year + 1)
-        except ValueError:
-            nxt = d.replace(year=d.year + 1, day=28)
-        if nxt > ret_date:
-            break
-        years += 1
-        d = nxt
+        try:    nxt = d.replace(year=d.year + 1)
+        except: nxt = d.replace(year=d.year + 1, day=28)
+        if nxt > ret_date: break
+        years += 1; d = nxt
     while True:
         m = d.month + 1
         y = d.year + (1 if m > 12 else 0)
         m = m if m <= 12 else 1
-        try:
-            nxt = d.replace(year=y, month=m)
-        except ValueError:
-            nxt = d.replace(year=y, month=m, day=28)
-        if nxt > ret_date:
-            break
-        months += 1
-        d = nxt
+        try:    nxt = d.replace(year=y, month=m)
+        except: nxt = d.replace(year=y, month=m, day=28)
+        if nxt > ret_date: break
+        months += 1; d = nxt
     remaining_days = (ret_date - d).days
     full_weeks = cal_days // 7
     extra = cal_days % 7
@@ -2748,12 +2775,15 @@ def _calc_retirement(user_id: int):
     for i in range(extra):
         if (start_dow + i) % 7 < 5:
             net_workdays += 1
+
     return {
         "retired": False,
         "retirement_date": ret_date.isoformat(),
-        "age": age,
+        "age": ret_years,
+        "age_label": age_label,
+        "reform_hint": reform_hint,
         "cal_days": cal_days,
-        "weeks": weeks,
+        "weeks": full_weeks,
         "years": years,
         "months": months,
         "days": remaining_days,

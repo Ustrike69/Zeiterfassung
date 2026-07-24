@@ -315,7 +315,44 @@ def init_db():
         db.execute("ALTER TABLE users ADD COLUMN birth_date TEXT")
 
     if not _col_exists(db, "users", "retirement_age"):
-        db.execute("ALTER TABLE users ADD COLUMN retirement_age INTEGER NOT NULL DEFAULT 67")
+        db.execute("ALTER TABLE users ADD COLUMN retirement_age INTEGER")
+    else:
+        _ra_col = next(
+            (r for r in db.execute("PRAGMA table_info(users)").fetchall() if r["name"] == "retirement_age"),
+            None,
+        )
+        if _ra_col is not None and _ra_col["notnull"]:
+            # Legacy schema had retirement_age INTEGER NOT NULL DEFAULT 67.
+            # The pension-reform auto-calculation needs NULL to mean
+            # "no manual override" (Rentenreform 2026), so rebuild the
+            # column without the NOT NULL constraint. Rows still holding
+            # the old blanket default of 67 are reset to NULL so existing
+            # users pick up the automatic staged calculation; any other
+            # value is a deliberate manual override and is kept as-is.
+            db.commit()  # PRAGMA foreign_keys is a no-op inside an open transaction
+            db.execute("PRAGMA foreign_keys=OFF")
+            _cols = [r["name"] for r in db.execute("PRAGMA table_info(users)").fetchall()]
+            db.execute("""CREATE TABLE users_new(
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                username TEXT NOT NULL UNIQUE,
+                password_hash TEXT NOT NULL,
+                is_admin INTEGER NOT NULL DEFAULT 0,
+                is_active INTEGER NOT NULL DEFAULT 1,
+                created_at TEXT NOT NULL DEFAULT (datetime('now')),
+                updated_at TEXT NOT NULL DEFAULT (datetime('now')),
+                tracking_start_date TEXT, password_changed INTEGER NOT NULL DEFAULT 0, onboarding_done INTEGER NOT NULL DEFAULT 0, display_name TEXT, email TEXT, vacation_carryover_exception INTEGER NOT NULL DEFAULT 0, contouring_enabled INTEGER NOT NULL DEFAULT 1, contouring_start_date TEXT, birth_date TEXT, retirement_age INTEGER DEFAULT NULL, overtime_limit_plus INTEGER, overtime_limit_minus INTEGER, supervisor_email TEXT, overtime_notify_enabled INTEGER NOT NULL DEFAULT 0, overtime_notify_interval TEXT NOT NULL DEFAULT 'once', overtime_last_notified TEXT, admin_role TEXT, holiday_region TEXT DEFAULT 'DE-NW', must_change_password INTEGER NOT NULL DEFAULT 0, admin_only INTEGER NOT NULL DEFAULT 0, language TEXT NOT NULL DEFAULT 'en', enabled_absence_types TEXT, calendar_system TEXT NOT NULL DEFAULT 'ical', calendar_export_types TEXT NOT NULL DEFAULT 'urlaub,krank,flextag', calendar_export_prefix TEXT NOT NULL DEFAULT '', calendar_token TEXT, calendar_auth_mode TEXT NOT NULL DEFAULT 'token', icloud_enabled INTEGER NOT NULL DEFAULT 0, icloud_apple_id TEXT, icloud_app_password TEXT, icloud_calendar_name TEXT, icloud_last_sync TEXT, password_compliant INTEGER NOT NULL DEFAULT 0, login_attempts INTEGER NOT NULL DEFAULT 0, login_locked_until TEXT, login_unlock_token TEXT, last_login TEXT, totp_secret TEXT, totp_enabled INTEGER NOT NULL DEFAULT 0, totp_backup_codes TEXT, is_approver INTEGER NOT NULL DEFAULT 0, approval_required_types TEXT DEFAULT NULL, approver_id INTEGER DEFAULT NULL REFERENCES users(id), is_superuser INTEGER NOT NULL DEFAULT 0, primary_team_id INTEGER REFERENCES teams(id), team_restriction TEXT, end_date TEXT DEFAULT NULL, balance_rollover TEXT DEFAULT 'manual', is_apprentice INTEGER DEFAULT 0
+            )""")
+            _col_list = ", ".join(_cols)
+            _select_list = ", ".join(
+                "CASE WHEN retirement_age=67 THEN NULL ELSE retirement_age END AS retirement_age"
+                if c == "retirement_age" else c
+                for c in _cols
+            )
+            db.execute(f"INSERT INTO users_new ({_col_list}) SELECT {_select_list} FROM users")
+            db.execute("DROP TABLE users")
+            db.execute("ALTER TABLE users_new RENAME TO users")
+            db.commit()
+            db.execute("PRAGMA foreign_keys=ON")
 
     if not _col_exists(db, "users", "overtime_limit_plus"):
         db.execute("ALTER TABLE users ADD COLUMN overtime_limit_plus INTEGER")

@@ -169,7 +169,7 @@ def settings_view():
             "SELECT birth_date, retirement_age FROM users WHERE id=?", (u["id"],)
         ).fetchone()
         profile_bd = (_prof_row["birth_date"] or "") if _prof_row else ""
-        profile_ra = str(_prof_row["retirement_age"] or 67) if _prof_row else "67"
+        profile_ra = str(_prof_row["retirement_age"]) if _prof_row and _prof_row["retirement_age"] is not None else ""
     finally:
         _prof_db.close()
     _tg_db = connect()
@@ -551,7 +551,7 @@ function wizValidate(e){{
             </div>
             <div>
               <label>{t('settings.retire_age')}</label><br>
-              <input type="number" name="retirement_age" value="{profile_ra}"
+              <input type="number" name="retirement_age" value="{profile_ra}" placeholder="67"
                      min="60" max="72" step="1" inputmode="numeric"
                      style="width:100px;">
               <div class="small" style="color:var(--mu);margin-top:3px;">{t('settings.retire_age_hint')}</div>
@@ -958,10 +958,11 @@ def settings_profile_save():
         birth_date = datetime.date.fromisoformat(birth_date_raw).isoformat() if birth_date_raw else None
     except ValueError:
         birth_date = None
+    ra_raw = (request.form.get("retirement_age") or "").strip()
     try:
-        retirement_age = max(60, min(72, int(request.form.get("retirement_age") or 67)))
+        retirement_age = max(60, min(75, int(ra_raw))) if ra_raw else None
     except (ValueError, TypeError):
-        retirement_age = 67
+        retirement_age = None
     db = connect()
     db.execute(
         "UPDATE users SET display_name=?, email=?, birth_date=?, retirement_age=?, updated_at=datetime('now') WHERE id=?",
