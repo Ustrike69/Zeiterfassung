@@ -10,6 +10,7 @@ dev_bp = Blueprint("dev", __name__)
 @dev_bp.get("/dev/users")
 def dev_users():
     from app import IS_DEV, layout, APP_VERSION
+    from translations import t
     if not IS_DEV:
         abort(404)
     u = current_user()

@@ -21,7 +21,8 @@ def day_detail(day: str):
                       _fmt_minutes, _fmt_minutes_signed, _get_user_schedule,
                       _get_weekend_exception, _is_day_locked, _is_holiday,
                       _is_weekend, _minutes_from_hhmm, _timepicker_datalist,
-                      _date_input, _time_input, _WD_DE)
+                      _date_input, _time_input,
+                      _business_trip_section)
     bootstrap()
     u = current_user()
     if u and u.get("admin_only"):
@@ -81,6 +82,7 @@ def day_detail(day: str):
         next_day = day
 
     day_locked = _is_day_locked(u["id"], day)
+    trip_html = _business_trip_section(day, trip, locked=day_locked)
 
     _WD_DE = ["Montag", "Dienstag", "Mittwoch", "Donnerstag", "Freitag", "Samstag", "Sonntag"]
     weekday_de = _WD_DE[dcur.weekday()]
@@ -433,6 +435,10 @@ syncDayBemerkung(document.getElementById("day_type_sel"));
           {blocks_content}
         </div>
       </div>
+    </div>
+
+    <div class="day-sec day-trip" style="margin-top:12px;">
+      {trip_html}
     </div>
     <script>
     (function() {{
