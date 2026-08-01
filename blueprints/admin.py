@@ -12,7 +12,7 @@ import html as _html
 import re
 _re = re
 from db import connect
-from auth import login_required, admin_required, sysadmin_required, current_user, timemanager_required, is_sysadmin, is_timemanager, set_active, set_admin_role, set_password, set_must_change_password, unlock_account
+from auth import login_required, admin_required, sysadmin_required, current_user, timemanager_required, is_sysadmin, is_timemanager, is_team_admin, set_active, set_admin_role, set_password, set_must_change_password, unlock_account, create_user
 from calendar_seed import ALL_REGIONS, REGION_GROUPS
 from translations import t
 
@@ -766,12 +766,22 @@ def admin_users():
 
 
 @admin_bp.get("/admin/users/new")
-@sysadmin_required
+@timemanager_required
 def admin_users_new():
     from app import bootstrap, flash_html, layout, FORM_ASSETS_JS, _date_input, APP_VERSION
     bootstrap()
     u = current_user()
     today_iso = datetime.date.today().isoformat()
+    if not is_team_admin(u):
+        _admin_section = '''
+        <label><input type="checkbox" name="is_admin" value="1"> Admin</label><br>
+        '''
+    else:
+        _admin_section = '''
+        <p class="small" style="color:var(--mu);">
+          ℹ️ Der neue User wird automatisch deinem Team zugewiesen.
+        </p>
+        '''
     body = f'''
     {flash_html()}
     {FORM_ASSETS_JS}
@@ -788,7 +798,7 @@ def admin_users_new():
           <label>Erfassung ab <span class="small">(leer = ab Jahresbeginn)</span></label><br>
           {_date_input("tracking_start_date", today_iso)}
         </div>
-        <label><input type="checkbox" name="is_admin" value="1"> Admin</label><br>
+        {_admin_section}
         <label><input type="checkbox" name="is_active" value="1" checked> aktiv</label><br><br>
         <button class="btn primary" type="submit">Anlegen</button>
         <a class="btn" href="/admin/users">Abbrechen</a>
@@ -799,16 +809,18 @@ def admin_users_new():
 
 
 @admin_bp.post("/admin/users/new")
-@sysadmin_required
+@timemanager_required
 def admin_users_new_post():
     from app import bootstrap, add_flash, _date_input, _parse_date_input, _generate_password, _send_mail_simple
     bootstrap()
     u = current_user()
     username = (request.form.get("username") or "").strip()
     new_role = (request.form.get("admin_role") or "").strip()
-    if new_role not in ("", "timemanager", "sysadmin", "hr"):
+    if new_role not in ("", "timemanager", "sysadmin", "hr", "team_admin"):
         new_role = ""
-    is_admin = new_role in ("timemanager", "sysadmin", "hr")
+    if is_team_admin(u):
+        new_role = ""
+    is_admin = new_role in ("timemanager", "sysadmin", "hr", "team_admin")
     is_active = (request.form.get("is_active") or "0") == "1"
     admin_only_val = 1 if (request.form.get("admin_only") or "0") == "1" and is_admin else 0
     tracking_start_date = _parse_date_input(request.form.get("tracking_start_date") or "")
@@ -845,6 +857,24 @@ def admin_users_new_post():
     )
     db.commit()
     db.close()
+
+    # Für team_admin: neuen User automatisch dem eigenen Team zuweisen
+    if is_team_admin(u):
+        _restriction = u.get("team_restriction") or ""
+        _team_ids = [int(x) for x in _restriction.split(",") if x.strip().isdigit()]
+        if _team_ids:
+            _db2 = connect()
+            for _tid in _team_ids:
+                _db2.execute(
+                    "INSERT OR IGNORE INTO user_teams (user_id, team_id) VALUES (?,?)",
+                    (new_id, _tid)
+                )
+            _db2.execute(
+                "UPDATE users SET primary_team_id=? WHERE id=?",
+                (_team_ids[0], new_id)
+            )
+            _db2.commit()
+            _db2.close()
 
     if send_pw_email:
         _edb = connect()
@@ -887,6 +917,13 @@ def admin_users_edit(user_id: int):
     db.close()
     if not r:
         abort(404)
+
+    # Zugriffsschutz: team_admin darf nur User seines Teams bearbeiten
+    if is_team_admin(u):
+        from app import _get_visible_user_ids
+        _visible = _get_visible_user_ids(u)
+        if _visible is not None and user_id not in _visible:
+            abort(403)
 
     active_checked = "checked" if r["is_active"] else ""
     admin_only_checked = "checked" if r["admin_only"] else ""
@@ -964,6 +1001,7 @@ def admin_users_edit(user_id: int):
           <select name="admin_role" style="font-size:13px;padding:5px 8px;width:auto;">
             {_role_opt("","Keine Adminrechte",cur_role)}
             {_role_opt("timemanager","📋 Zeitmanager",cur_role)}
+            {_role_opt("team_admin","👥 Team-Admin",cur_role)}
             {_role_opt("hr","👤 HR",cur_role)}
             {_role_opt("sysadmin","🔧 Systemadmin",cur_role)}
           </select>
@@ -1429,6 +1467,12 @@ def admin_users_edit_post(user_id: int):
     bootstrap()
     u = current_user()
 
+    if is_team_admin(u):
+        from app import _get_visible_user_ids
+        _visible = _get_visible_user_ids(u)
+        if _visible is not None and user_id not in _visible:
+            abort(403)
+
     # Early-return sections (must come before the main form processing)
     _sec = request.form.get("_section", "")
 
@@ -1472,7 +1516,7 @@ def admin_users_edit_post(user_id: int):
     # Role change: only sysadmin, only for other users
     if is_sysadmin(u) and user_id != u["id"] and "admin_role" in request.form:
         new_role = (request.form.get("admin_role") or "").strip() or None
-        if new_role not in (None, "sysadmin", "timemanager", "hr"):
+        if new_role not in (None, "sysadmin", "timemanager", "hr", "team_admin"):
             new_role = None
         # Guard: don't demote last sysadmin
         if new_role != "sysadmin":
@@ -1637,6 +1681,12 @@ def admin_users_delete(user_id: int):
     from app import bootstrap, add_flash
     bootstrap()
     u = current_user()
+
+    if is_team_admin(u):
+        from app import _get_visible_user_ids
+        _visible = _get_visible_user_ids(u)
+        if _visible is not None and user_id not in _visible:
+            abort(403)
 
     if user_id == u["id"]:
         add_flash(t("admin.cant_delete_own"), "error")

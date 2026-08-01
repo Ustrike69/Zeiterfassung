@@ -298,10 +298,17 @@ def is_sysadmin(u=None) -> bool:
 
 
 def is_timemanager(u=None) -> bool:
-    """True for any admin role (sysadmin, timemanager, or hr)."""
+    """True for any admin role (sysadmin, timemanager, hr, team_admin)."""
     if u is None:
         u = current_user()
-    return bool(u and u.get("admin_role") in ("sysadmin", "timemanager", "hr"))
+    return bool(u and u.get("admin_role") in ("sysadmin", "timemanager", "hr", "team_admin"))
+
+
+def is_team_admin(u=None) -> bool:
+    """True for team_admin role (user management within own team)."""
+    if u is None:
+        u = current_user()
+    return bool(u and u.get("admin_role") == "team_admin")
 
 
 def is_hr(u=None) -> bool:
@@ -312,11 +319,11 @@ def is_hr(u=None) -> bool:
 
 
 def set_admin_role(user_id: int, role) -> None:
-    """Set admin_role and sync is_admin flag. role: 'sysadmin', 'timemanager', 'hr', or None."""
+    """Set admin_role and sync is_admin flag. role: 'sysadmin', 'timemanager', 'hr', 'team_admin', or None."""
     db = connect()
     db.execute(
         "UPDATE users SET admin_role=?, is_admin=?, updated_at=datetime('now') WHERE id=?",
-        (role or None, 1 if role in ("sysadmin", "timemanager", "hr") else 0, user_id),
+        (role or None, 1 if role in ("sysadmin", "timemanager", "hr", "team_admin") else 0, user_id),
     )
     db.commit()
     db.close()
@@ -463,6 +470,19 @@ def hr_required(f):
         if u.get("admin_role") not in ("sysadmin", "timemanager", "hr"):
             abort(403)
         return f(*args, **kwargs)
+    return wrapped
+
+
+def team_admin_required(view):
+    """Allows sysadmin and team_admin."""
+    @functools.wraps(view)
+    def wrapped(*args, **kwargs):
+        u = current_user()
+        if not u:
+            return redirect(url_for("auth_routes.login", next=request.path))
+        if u.get("admin_role") not in ("sysadmin", "team_admin"):
+            abort(403)
+        return view(*args, **kwargs)
     return wrapped
 
 
