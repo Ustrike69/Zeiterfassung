@@ -122,8 +122,25 @@ def setup_post():
     return redirect(url_for("auth_routes.login"))
 
 
-@core_bp.get("/login")
-
+def _onboarding_step_indicator(current_step: int, show_step0: bool = False) -> str:
+    if show_step0:
+        step_list = [(0, t("onboarding.step0")), (1, t("onboarding.step1")), (2, t("onboarding.step2")), (3, t("onboarding.step3")), (4, t("onboarding.step4")), (5, t("onboarding.step5")), (6, t("onboarding.step6"))]
+    else:
+        step_list = [(1, t("onboarding.step1")), (2, t("onboarding.step2")), (3, t("onboarding.step3")), (4, t("onboarding.step4")), (5, t("onboarding.step5")), (6, t("onboarding.step6"))]
+    items = []
+    for i, label in step_list:
+        if i < current_step:
+            style = "color:var(--ok);font-weight:700;"
+            icon = "✓ "
+        elif i == current_step:
+            style = "font-weight:700;color:var(--ac);"
+            icon = ""
+        else:
+            style = "color:var(--mu);"
+            icon = ""
+        items.append(f"<span style='{style}'>{icon}{i + (0 if show_step0 else 0)}. {label}</span>")
+    sep = " <span style='color:var(--mu);'>·</span> "
+    return f"<div style='display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin-bottom:16px;font-size:13px;'>{sep.join(items)}</div>"
 
 
 @core_bp.get("/onboarding")
@@ -132,6 +149,7 @@ def onboarding():
     from app import bootstrap, flash_html, FORM_ASSETS_JS, layout, APP_VERSION, _date_input, _PW_STRENGTH_JS, _get_user_schedule_current, _get_user_schedule_for_day, _fmt_minutes, _vacation_calc, _get_start_balance_minutes, _fmt_minutes_signed, _sched_daily_blocks_html, _fmt_date_de, _get_tracking_start
     from auth import is_sysadmin as _is_sysadmin_ob
     import datetime
+    import html as _html
     bootstrap()
     u = current_user()
     if u.get("onboarding_done"):
