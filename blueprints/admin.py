@@ -6363,6 +6363,22 @@ def admin_teams():
                 )
         elif action == "delete":
             tid = int(request.form.get("team_id", 0))
+            # users.primary_team_id hat keine ON DELETE-Klausel (NO ACTION) -> FK-Fehler
+            # beim Löschen, solange noch ein User auf dieses Team zeigt. Erst lösen.
+            db.execute("UPDATE users SET primary_team_id=NULL WHERE primary_team_id=?", (tid,))
+            # team_restriction ist eine Komma-Liste ohne FK-Schutz -> verwaiste IDs
+            # würden sonst stehen bleiben (kein Crash, aber falsche Sichtbarkeit für team_admin).
+            _tr_rows = db.execute(
+                "SELECT id, team_restriction FROM users WHERE team_restriction IS NOT NULL AND team_restriction != ''"
+            ).fetchall()
+            for _tr_row in _tr_rows:
+                _tr_ids = [int(x) for x in _tr_row["team_restriction"].split(",") if x.strip().isdigit()]
+                if tid in _tr_ids:
+                    _tr_ids.remove(tid)
+                    db.execute(
+                        "UPDATE users SET team_restriction=? WHERE id=?",
+                        (",".join(str(x) for x in _tr_ids) or None, _tr_row["id"]),
+                    )
             db.execute("DELETE FROM teams WHERE id=?", (tid,))
             db.commit()
             add_flash(t("success.team_deleted"), "success")
