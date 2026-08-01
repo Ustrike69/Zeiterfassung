@@ -772,16 +772,49 @@ def admin_users_new():
     bootstrap()
     u = current_user()
     today_iso = datetime.date.today().isoformat()
-    if not is_team_admin(u):
+
+    _pre_team_id = request.args.get("team_id", "")
+    _pre_role = request.args.get("role", "")
+    if _pre_role not in ("", "timemanager", "sysadmin", "hr", "team_admin"):
+        _pre_role = ""
+
+    if is_sysadmin(u):
+        _role_options = "".join(
+            f'<option value="{val}"{" selected" if val==_pre_role else ""}>{label}</option>'
+            for val, label in [
+                ("", "— Keine Admin-Rolle —"),
+                ("timemanager", "📋 Zeitmanager"),
+                ("hr", "🧑‍💼 HR"),
+                ("team_admin", "👥 Team-Admin"),
+                ("sysadmin", "🔧 Systemadmin"),
+            ]
+        )
+        _admin_section = f'''
+          <div style="margin-bottom:10px;">
+            <label>Admin-Rolle</label><br>
+            <select name="admin_role">{_role_options}</select>
+          </div>
+        '''
+    elif is_team_admin(u):
         _admin_section = '''
-        <label><input type="checkbox" name="is_admin" value="1"> Admin</label><br>
+          <p class="small" style="color:var(--mu);">
+            ℹ️ Der neue User wird automatisch deinem Team zugewiesen.
+          </p>
         '''
     else:
-        _admin_section = '''
-        <p class="small" style="color:var(--mu);">
-          ℹ️ Der neue User wird automatisch deinem Team zugewiesen.
-        </p>
-        '''
+        _admin_section = ""
+
+    _team_hint = ""
+    if _pre_team_id and is_sysadmin(u):
+        _tdb = connect()
+        _trow = _tdb.execute("SELECT name FROM teams WHERE id=?", (_pre_team_id,)).fetchone()
+        _tdb.close()
+        _tname = _trow["name"] if _trow else "?"
+        _team_hint = (
+            f'<input type="hidden" name="preselect_team_id" value="{_pre_team_id}">'
+            f'<p class="small" style="color:var(--mu);">Team: <b>{_html.escape(_tname)}</b></p>'
+        )
+
     body = f'''
     {flash_html()}
     {FORM_ASSETS_JS}
@@ -798,6 +831,7 @@ def admin_users_new():
           <label>Erfassung ab <span class="small">(leer = ab Jahresbeginn)</span></label><br>
           {_date_input("tracking_start_date", today_iso)}
         </div>
+        {_team_hint}
         {_admin_section}
         <label><input type="checkbox" name="is_active" value="1" checked> aktiv</label><br><br>
         <button class="btn primary" type="submit">Anlegen</button>
@@ -875,6 +909,23 @@ def admin_users_new_post():
             )
             _db2.commit()
             _db2.close()
+
+    # Team direkt zuweisen, falls über preselect_team_id übergeben
+    # (z.B. beim Anlegen eines Team-Admins direkt nach Teamanlage)
+    _preselect_team_id = request.form.get("preselect_team_id", "")
+    if _preselect_team_id.isdigit() and is_sysadmin(u):
+        _tid = int(_preselect_team_id)
+        _tdb = connect()
+        _tdb.execute(
+            "INSERT OR IGNORE INTO user_teams (user_id, team_id) VALUES (?,?)",
+            (new_id, _tid)
+        )
+        _tdb.execute(
+            "UPDATE users SET primary_team_id=?, team_restriction=? WHERE id=?",
+            (_tid, str(_tid), new_id)
+        )
+        _tdb.commit()
+        _tdb.close()
 
     if send_pw_email:
         _edb = connect()
@@ -6297,12 +6348,19 @@ def admin_teams():
             desc  = request.form.get("description", "").strip()
             color = request.form.get("color", "#4a9eff").strip()
             if name:
-                db.execute(
+                cur = db.execute(
                     "INSERT INTO teams (name, description, color) VALUES (?,?,?)",
                     (name, desc, color)
                 )
                 db.commit()
-                add_flash(t("success.team_created"), "success")
+                new_team_id = cur.lastrowid
+                _create_url = url_for("admin.admin_users_new", team_id=new_team_id, role="team_admin")
+                add_flash(
+                    t("success.team_created") +
+                    f' <a href="{_create_url}" class="btn btn-sm primary" '
+                    f'style="margin-left:10px;">👥 ' + t("admin.create_team_admin_now") + '</a>',
+                    "success"
+                )
         elif action == "delete":
             tid = int(request.form.get("team_id", 0))
             db.execute("DELETE FROM teams WHERE id=?", (tid,))
