@@ -1320,11 +1320,11 @@ def admin_users_edit(user_id: int):
       <div style='display:flex;gap:8px;flex-wrap:wrap;margin-bottom:8px;'>
         <button class='btn primary' type='submit'>{t('btn.save')}</button>
         <a class='btn' href='/admin'>{t('btn.back')}</a>
-        <form method='post' action='/admin/users/{user_id}/reset-password' style='display:inline;'>
-          <button class='btn btn-sm' type='submit'>🔑 {t('admin.pw_reset_btn')}</button>
-        </form>
+        <button class='btn btn-sm' type='submit' form='pw-reset-form'>🔑 {t('admin.pw_reset_btn')}</button>
       </div>
     </form>
+
+    <form method='post' action='/admin/users/{user_id}/reset-password' id='pw-reset-form'></form>
 
     <!-- Berufsschule -->
     <div class="card" id="vocational">
