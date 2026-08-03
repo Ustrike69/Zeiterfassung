@@ -954,7 +954,7 @@ def admin_users_new_post():
 @admin_bp.get("/admin/users/<int:user_id>/edit")
 @admin_required
 def admin_users_edit(user_id: int):
-    from app import bootstrap, flash_html, layout, FORM_ASSETS_JS, _date_input, _fmt_date_de, _fmt_minutes, _region_picker, _sched_form_html, _normalize_schedule, _get_user_schedules_all, _get_user_schedule_for_day, _vacation_calc, _STANDARD_TYPE_NAMES, APP_VERSION
+    from app import bootstrap, flash_html, layout, FORM_ASSETS_JS, _date_input, _fmt_date_de, _fmt_minutes, _region_picker, _sched_form_html, _normalize_schedule, _get_user_schedules_all, _get_user_schedule_for_day, _vacation_calc, _STANDARD_TYPE_NAMES, APP_VERSION, _get_user_allowed_schedule_modes
     bootstrap()
     u = current_user()
     db = connect()
@@ -1408,7 +1408,8 @@ def admin_users_edit(user_id: int):
       {_sched_form_html(
           dict(_act_sched) if _act_sched else _normalize_schedule({}),
           f"/admin/schedule/{user_id}/edit/{_act_sched_id or 'new'}",
-          f"/admin/users/{user_id}/edit#schedule"
+          f"/admin/users/{user_id}/edit#schedule",
+          allowed_modes=_get_user_allowed_schedule_modes(user_id)
       )}
       <a class="btn btn-sm" href="/admin/schedule/{user_id}/edit/new"
          style="margin-top:6px;display:inline-block;">
@@ -4525,7 +4526,20 @@ def _render_admin_teams_inline(teams, all_users, team_members) -> str:
         </div>"""
 
     return f"""
-      <!-- Neues Team -->
+      <!-- Team-Wizard -->
+      <div style="background:var(--ca);border:1px solid var(--br);border-radius:10px;
+                  padding:16px;margin-bottom:1rem;display:flex;align-items:center;
+                  justify-content:space-between;gap:12px;flex-wrap:wrap;">
+        <div>
+          <strong>🧙 Team-Erstellungs-Wizard</strong>
+          <p class="small" style="color:var(--mu);margin:4px 0 0;">
+            Führt Schritt für Schritt durch Team-Anlage, Team-Admin, Mitarbeiter/Leiter/Azubi
+            und optional einen automatischen Besetzungsplan.
+          </p>
+        </div>
+        <a class="btn primary btn-sm" href="/admin/teams/wizard?step=1">Wizard starten →</a>
+      </div>
+      <!-- Neues Team (manuell) -->
       <div style="background:var(--ca);border:1px solid var(--br);border-radius:10px;
                   padding:16px;margin-bottom:1.5rem;">
         <h3 style="margin:0 0 12px;">{t('admin.add_team')}</h3>
@@ -4604,6 +4618,11 @@ def _render_admin_staffing_inline(teams, plans, slots, all_assignments, u) -> st
             pid = p["id"]
             pname = _html.escape(p["name"])
             plan_slots = slots_by_plan.get(pid, [])
+            _plan_auto2 = bool(p["auto_derive"]) if "auto_derive" in p.keys() else False
+            _auto_derive_note = (
+                f'<p style="font-size:12px;color:var(--mu);">'
+                f'⚙ {t("staffing.auto_derive_hint")}</p>'
+            )
 
             slots_html = ""
             for s in plan_slots:
@@ -4769,7 +4788,8 @@ def _render_admin_staffing_inline(teams, plans, slots, all_assignments, u) -> st
                       }})();</script>
                     </form>
                   </div>
-                  {no_members}
+                  {no_members if not _plan_auto2 else ""}
+                  {_auto_derive_note if _plan_auto2 else f'''
                   <div class="slot-body">
                     <div class="assign-col">
                       <h6>{t('staffing.available')}</h6>
@@ -4790,6 +4810,7 @@ def _render_admin_staffing_inline(teams, plans, slots, all_assignments, u) -> st
                   </div>
                   <button class="btn primary btn-sm" style="margin-top:8px;"
                           onclick="saveAssignments({sid})">{t('btn.save')}</button>
+                  '''}
                 </div>"""
 
             wd_checkboxes = "".join(
@@ -4814,6 +4835,10 @@ def _render_admin_staffing_inline(teams, plans, slots, all_assignments, u) -> st
                   <input type="text" name="lead_label" value="{_plan_lead_lbl2}"
                          maxlength="30" placeholder="Leiter"
                          style="font-size:12px;padding:3px 6px;border-radius:4px;width:120px;">
+                  <label style="font-size:12px;color:var(--mu);display:flex;align-items:center;gap:4px;">
+                    <input type="checkbox" name="auto_derive" value="1" {"checked" if _plan_auto2 else ""}>
+                    {t("staffing.auto_derive")}
+                  </label>
                   <button class="btn btn-sm" type="submit"
                           style="font-size:12px;padding:3px 8px;">{t("btn.save")}</button>
                 </form>
@@ -4943,6 +4968,12 @@ def _render_admin_staffing_inline(teams, plans, slots, all_assignments, u) -> st
                          placeholder="z.B. Arzt, Leiter, Supervisor"
                          style="display:block;margin-top:4px;width:180px;">
                   <small style="color:var(--mu);">{t('staffing.lead_label_hint')}</small>
+                </div>
+                <div style="display:flex;align-items:flex-end;padding-bottom:6px;">
+                  <label style="display:flex;align-items:center;gap:6px;font-size:12px;cursor:pointer;">
+                    <input type="checkbox" name="auto_derive" value="1">
+                    {t('staffing.auto_derive')}
+                  </label>
                 </div>
                 <button class="btn primary btn-sm" type="submit">{t('btn.add')}</button>
               </div>
@@ -6398,12 +6429,23 @@ def admin_teams():
         elif action == "members":
             tid = int(request.form.get("team_id", 0))
             user_ids = request.form.getlist("user_ids")
+            lead_ids = set(int(x) for x in request.form.getlist("lead_user_ids") if x.isdigit())
             db.execute("DELETE FROM user_teams WHERE team_id=?", (tid,))
             for uid in user_ids:
+                uid_int = int(uid)
                 db.execute(
-                    "INSERT OR IGNORE INTO user_teams (user_id, team_id) VALUES (?,?)",
-                    (int(uid), tid)
+                    "INSERT OR IGNORE INTO user_teams (user_id, team_id, is_lead) VALUES (?,?,?)",
+                    (uid_int, tid, 1 if uid_int in lead_ids else 0)
                 )
+            db.commit()
+            add_flash(t("success.team_updated"), "success")
+        elif action == "set_allowed_modes":
+            tid = int(request.form.get("team_id", 0))
+            modes = [m for m in request.form.getlist("allowed_modes") if m in ("weekly", "daily_hours", "daily")]
+            db.execute(
+                "UPDATE teams SET allowed_schedule_modes=? WHERE id=?",
+                (",".join(modes) if modes else None, tid)
+            )
             db.commit()
             add_flash(t("success.team_updated"), "success")
         db.close()
@@ -6411,6 +6453,359 @@ def admin_teams():
 
     db.close()
     return redirect(url_for("admin.admin_home") + "?tab=users")
+
+
+def _team_wizard_indicator(step: int) -> str:
+    labels = ["Team", "Team-Admin", "Mitarbeiter", "Fertig"]
+    dots = ""
+    for i, lbl in enumerate(labels, start=1):
+        active = "background:var(--ac);color:#fff;" if i == step else (
+            "background:var(--ca);color:var(--mu);" if i > step else "background:#198754;color:#fff;"
+        )
+        dots += (
+            f'<div style="display:flex;flex-direction:column;align-items:center;gap:4px;flex:1;">'
+            f'<div style="width:26px;height:26px;border-radius:50%;{active}display:flex;'
+            f'align-items:center;justify-content:center;font-size:12px;font-weight:700;">{i}</div>'
+            f'<div style="font-size:11px;color:var(--mu);text-align:center;">{lbl}</div></div>'
+        )
+    return f'<div style="display:flex;gap:4px;margin-bottom:16px;">{dots}</div>'
+
+
+@admin_bp.route("/admin/teams/wizard", methods=["GET", "POST"])
+@sysadmin_required
+def admin_team_wizard():
+    from app import bootstrap, flash_html, layout, FORM_ASSETS_JS, add_flash, APP_VERSION, _get_user_allowed_schedule_modes
+    bootstrap()
+    u = current_user()
+    try:
+        step = int(request.args.get("step", "1"))
+    except ValueError:
+        step = 1
+    step = max(1, min(4, step))
+    team_id = request.args.get("team_id", type=int)
+    admin_user_id = request.args.get("admin_user_id", type=int)
+    indicator = _team_wizard_indicator(step)
+
+    db = connect()
+
+    # ---- Step 1: Team-Basisdaten + Optionen ----
+    if step == 1:
+        if request.method == "POST":
+            name = (request.form.get("name") or "").strip()
+            desc = (request.form.get("description") or "").strip()
+            color = (request.form.get("color") or "#4a9eff").strip()
+            fixed_only = request.form.get("fixed_schedule_only") == "1"
+            auto_staffing = request.form.get("auto_staffing") == "1"
+            if not name:
+                add_flash("Bitte einen Team-Namen angeben.", "error")
+                db.close()
+                return redirect("/admin/teams/wizard?step=1")
+            allowed_modes = "daily" if fixed_only else None
+            cur = db.execute(
+                "INSERT INTO teams (name, description, color, allowed_schedule_modes) VALUES (?,?,?,?)",
+                (name, desc, color, allowed_modes)
+            )
+            new_team_id = cur.lastrowid
+            if auto_staffing:
+                db.execute(
+                    "INSERT INTO staffing_plans (team_id, name, description, auto_derive) VALUES (?,?,?,1)",
+                    (new_team_id, f"{name} – Besetzung", "Automatisch aus Arbeitszeiten ermittelt")
+                )
+            db.commit()
+            db.close()
+            add_flash("Team angelegt.", "success")
+            return redirect(f"/admin/teams/wizard?step=2&team_id={new_team_id}")
+
+        db.close()
+        body = f"""
+        {flash_html()}
+        {FORM_ASSETS_JS}
+        {indicator}
+        <div class="card">
+          <h3 style="margin-top:0;">Neues Team – Basisdaten</h3>
+          <form method="post" action="/admin/teams/wizard?step=1">
+            <div style="margin-bottom:10px;">
+              <label><b>Team-Name</b> *</label><br>
+              <input type="text" name="name" required maxlength="80" style="min-width:240px;">
+            </div>
+            <div style="margin-bottom:10px;">
+              <label>Beschreibung</label><br>
+              <input type="text" name="description" maxlength="160" style="min-width:320px;">
+            </div>
+            <div style="margin-bottom:10px;">
+              <label>Farbe</label><br>
+              <input type="color" name="color" value="#4a9eff">
+            </div>
+            <hr style="margin:14px 0;">
+            <div style="margin-bottom:10px;">
+              <label style="display:flex;align-items:center;gap:8px;cursor:pointer;">
+                <input type="checkbox" name="fixed_schedule_only" value="1" checked>
+                <b>Nur feste Arbeitszeiten</b>
+              </label>
+              <p class="small" style="color:var(--mu);margin:4px 0 0 26px;">
+                Mitarbeiter in diesem Team können nur das Arbeitszeitmodell
+                „Feste Arbeitszeiten (Von–Bis je Tag)" wählen. Andere Modi
+                (Wochenarbeitszeit, Sollstunden je Wochentag) werden nicht angezeigt.
+              </p>
+            </div>
+            <div style="margin-bottom:10px;">
+              <label style="display:flex;align-items:center;gap:8px;cursor:pointer;">
+                <input type="checkbox" name="auto_staffing" value="1" checked>
+                <b>Besetzungsplan automatisch aus Arbeitszeiten ermitteln</b>
+              </label>
+              <p class="small" style="color:var(--mu);margin:4px 0 0 26px;">
+                Legt direkt einen Besetzungsplan für dieses Team an, dessen Besetzung
+                automatisch aus den festen Arbeitszeiten der Mitglieder berechnet wird –
+                keine manuelle Zuordnung von Mitarbeitern zu Zeitfenstern nötig.
+                Voraussetzung: „Nur feste Arbeitszeiten" oben aktiviert.
+              </p>
+            </div>
+            <div style="margin-top:16px;display:flex;gap:8px;">
+              <button class="btn primary" type="submit">Weiter →</button>
+              <a class="btn" href="/admin#acc-teams">Abbrechen</a>
+            </div>
+          </form>
+        </div>
+        """
+        return render_template_string(layout("Team-Wizard – Schritt 1", body, u, APP_VERSION))
+
+    # Alle weiteren Schritte brauchen ein Team
+    if not team_id:
+        db.close()
+        return redirect("/admin/teams/wizard?step=1")
+    team = db.execute("SELECT * FROM teams WHERE id=?", (team_id,)).fetchone()
+    if not team:
+        db.close()
+        return redirect("/admin/teams/wizard?step=1")
+
+    # ---- Step 2: Team-Admin anlegen ----
+    if step == 2:
+        if request.method == "POST":
+            username = (request.form.get("username") or "").strip()
+            password = (request.form.get("password") or "").strip()
+            email = (request.form.get("email") or "").strip()
+            if not username or not password:
+                add_flash("Bitte Benutzername und Passwort angeben.", "error")
+                db.close()
+                return redirect(f"/admin/teams/wizard?step=2&team_id={team_id}")
+            try:
+                new_id = create_user(username, password, is_admin=True, is_active=True, onboarding_done=0)
+            except Exception:
+                add_flash(t("flash.error.user_create_failed"), "error")
+                db.close()
+                return redirect(f"/admin/teams/wizard?step=2&team_id={team_id}")
+            db.execute(
+                "UPDATE users SET admin_role='team_admin', is_approver=1, email=?, "
+                "team_restriction=?, primary_team_id=?, must_change_password=1, updated_at=datetime('now') "
+                "WHERE id=?",
+                (email or None, str(team_id), team_id, new_id)
+            )
+            db.execute("INSERT OR IGNORE INTO user_teams (user_id, team_id, is_lead) VALUES (?,?,0)", (new_id, team_id))
+            db.commit()
+            db.close()
+            add_flash(f"Team-Admin „{username}“ angelegt.", "success")
+            return redirect(f"/admin/teams/wizard?step=3&team_id={team_id}&admin_user_id={new_id}")
+
+        db.close()
+        body = f"""
+        {flash_html()}
+        {FORM_ASSETS_JS}
+        {indicator}
+        <div class="card">
+          <h3 style="margin-top:0;">Team-Admin für „{_html.escape(team['name'])}“</h3>
+          <p class="small" style="color:var(--mu);">
+            Der Team-Admin kann in diesem Team eigenständig Mitarbeiter anlegen und
+            deren Abwesenheiten genehmigen.
+          </p>
+          <form method="post" action="/admin/teams/wizard?step=2&team_id={team_id}" autocomplete="off">
+            <div style="display:flex;gap:10px;flex-wrap:wrap;margin-bottom:10px;">
+              <div><label>Benutzername *</label><br><input name="username" required autocomplete="off"></div>
+              <div><label>Temporäres Passwort *</label><br><input type="password" name="password" required autocomplete="new-password"></div>
+              <div><label>{t('admin.email')}</label><br><input type="email" name="email" placeholder="name@firma.de"></div>
+            </div>
+            <div style="margin-top:16px;display:flex;gap:8px;">
+              <button class="btn primary" type="submit">Weiter →</button>
+              <a class="btn" href="/admin/teams/wizard?step=3&team_id={team_id}">Überspringen</a>
+            </div>
+          </form>
+        </div>
+        """
+        return render_template_string(layout("Team-Wizard – Schritt 2", body, u, APP_VERSION))
+
+    # ---- Step 3: Mitarbeiter / Leiter / Azubi anlegen (wiederholbar) ----
+    if step == 3:
+        if request.method == "POST":
+            action = request.form.get("action", "add")
+            if action == "add":
+                username = (request.form.get("username") or "").strip()
+                password = (request.form.get("password") or "").strip()
+                email = (request.form.get("email") or "").strip()
+                is_lead = request.form.get("is_lead") == "1"
+                is_apprentice = request.form.get("is_apprentice") == "1"
+                if not username or not password:
+                    add_flash("Bitte Benutzername und Passwort angeben.", "error")
+                    db.close()
+                    return redirect(f"/admin/teams/wizard?step=3&team_id={team_id}&admin_user_id={admin_user_id or ''}")
+                try:
+                    new_id = create_user(username, password, is_admin=False, is_active=True, onboarding_done=0)
+                except Exception:
+                    add_flash(t("flash.error.user_create_failed"), "error")
+                    db.close()
+                    return redirect(f"/admin/teams/wizard?step=3&team_id={team_id}&admin_user_id={admin_user_id or ''}")
+
+                approver_id = None
+                approval_types = None
+                if not is_lead and admin_user_id:
+                    approver_id = admin_user_id
+                    _type_rows = db.execute("SELECT id FROM absence_types WHERE active=1").fetchall()
+                    approval_types = ",".join(str(r["id"]) for r in _type_rows) or None
+
+                db.execute(
+                    "UPDATE users SET email=?, is_apprentice=?, approver_id=?, "
+                    "approval_required_types=?, is_approver=?, team_restriction=?, "
+                    "primary_team_id=?, must_change_password=1, updated_at=datetime('now') WHERE id=?",
+                    (email or None, 1 if is_apprentice else 0, approver_id, approval_types,
+                     1 if is_lead else 0, str(team_id), team_id, new_id)
+                )
+                db.execute(
+                    "INSERT OR IGNORE INTO user_teams (user_id, team_id, is_lead) VALUES (?,?,?)",
+                    (new_id, team_id, 1 if is_lead else 0)
+                )
+
+                if is_apprentice:
+                    weekday = request.form.get("voc_weekday")
+                    voc_type = request.form.get("voc_type", "full")
+                    work_tf = (request.form.get("voc_work_from") or "").strip() or None
+                    work_tt = (request.form.get("voc_work_to") or "").strip() or None
+                    if voc_type != "half":
+                        work_tf = work_tt = None
+                    if weekday is not None and weekday != "":
+                        db.execute(
+                            "INSERT INTO vocational_school(user_id, schedule_type, weekday, "
+                            "work_time_from, work_time_to) VALUES(?,?,?,?,?)",
+                            (new_id, "weekly", int(weekday), work_tf, work_tt)
+                        )
+
+                db.commit()
+                db.close()
+                add_flash(f"„{username}“ angelegt.", "success")
+                return redirect(f"/admin/teams/wizard?step=3&team_id={team_id}&admin_user_id={admin_user_id or ''}")
+
+            db.close()
+            return redirect(f"/admin/teams/wizard?step=4&team_id={team_id}")
+
+        members = db.execute("""
+            SELECT u.id, u.username, u.display_name, u.is_apprentice, ut.is_lead
+            FROM user_teams ut JOIN users u ON u.id = ut.user_id
+            WHERE ut.team_id=? AND u.id != COALESCE(?, -1)
+            ORDER BY ut.is_lead DESC, u.username
+        """, (team_id, admin_user_id)).fetchall()
+        db.close()
+
+        members_html = "".join(
+            f'<tr><td>{_html.escape(m["display_name"] or m["username"])}</td>'
+            f'<td>{"👑 Leiter" if m["is_lead"] else "Mitarbeiter"}</td>'
+            f'<td>{"🎓 Azubi" if m["is_apprentice"] else ""}</td></tr>'
+            for m in members
+        ) or '<tr><td colspan="3" style="color:var(--mu);">Noch keine Mitarbeiter angelegt.</td></tr>'
+
+        _wd_opts = "".join(
+            f'<option value="{i}">{lbl}</option>'
+            for i, lbl in enumerate(["Mo", "Di", "Mi", "Do", "Fr", "Sa", "So"])
+        )
+
+        body = f"""
+        {flash_html()}
+        {FORM_ASSETS_JS}
+        {indicator}
+        <div class="card">
+          <h3 style="margin-top:0;">Mitarbeiter für „{_html.escape(team['name'])}“</h3>
+          <table style="width:100%;margin-bottom:16px;">
+            <thead><tr><th>Name</th><th>Rolle</th><th></th></tr></thead>
+            <tbody>{members_html}</tbody>
+          </table>
+          <form method="post" action="/admin/teams/wizard?step=3&team_id={team_id}&admin_user_id={admin_user_id or ''}" autocomplete="off">
+            <input type="hidden" name="action" value="add">
+            <div style="display:flex;gap:10px;flex-wrap:wrap;margin-bottom:10px;">
+              <div><label>Benutzername *</label><br><input name="username" required autocomplete="off"></div>
+              <div><label>Temporäres Passwort *</label><br><input type="password" name="password" required autocomplete="new-password"></div>
+              <div><label>{t('admin.email')}</label><br><input type="email" name="email" placeholder="name@firma.de"></div>
+            </div>
+            <div style="margin-bottom:10px;display:flex;gap:16px;flex-wrap:wrap;">
+              <label style="display:flex;align-items:center;gap:6px;cursor:pointer;">
+                <input type="checkbox" name="is_lead" value="1" onchange="document.getElementById('leadHint').style.display=this.checked?'block':'none';">
+                👑 Ist Leiter (keine Genehmigung nötig für eigene Abwesenheiten)
+              </label>
+              <label style="display:flex;align-items:center;gap:6px;cursor:pointer;">
+                <input type="checkbox" name="is_apprentice" value="1" onchange="document.getElementById('vocSection').style.display=this.checked?'block':'none';">
+                🎓 Ist Auszubildende(r) (Berufsschule)
+              </label>
+            </div>
+            <p id="leadHint" class="small" style="display:none;color:var(--mu);margin:-6px 0 10px;">
+              Bei Abwesenheit wird geprüft, ob ein anderer Leiter des Teams im Zeitraum anwesend ist.
+            </p>
+            <div id="vocSection" style="display:none;margin-bottom:10px;padding:10px;background:var(--ca);border-radius:8px;">
+              <div style="display:flex;gap:10px;flex-wrap:wrap;align-items:flex-end;">
+                <div>
+                  <label style="font-size:12px;">Berufsschultag</label><br>
+                  <select name="voc_weekday" style="margin-top:4px;">{_wd_opts}</select>
+                </div>
+                <div>
+                  <label style="font-size:12px;">Art</label><br>
+                  <select name="voc_type" onchange="document.getElementById('vocHalfTimes').style.display=this.value==='half'?'flex':'none';" style="margin-top:4px;">
+                    <option value="full">Ganztag</option>
+                    <option value="half">Halbtag</option>
+                  </select>
+                </div>
+                <div id="vocHalfTimes" style="display:none;gap:8px;align-items:center;">
+                  <div><label style="font-size:12px;">Arbeit von</label><br><input type="time" name="voc_work_from" step="900"></div>
+                  <div><label style="font-size:12px;">bis</label><br><input type="time" name="voc_work_to" step="900"></div>
+                </div>
+              </div>
+              <p class="small" style="color:var(--mu);margin-top:6px;">Kann später unter „Benutzer bearbeiten → Berufsschule" verfeinert werden (Blockunterricht, Ausnahmen).</p>
+            </div>
+            <div style="display:flex;gap:8px;">
+              <button class="btn primary" type="submit">+ Anlegen &amp; weiter</button>
+            </div>
+          </form>
+          <div style="margin-top:16px;display:flex;gap:8px;">
+            <form method="post" action="/admin/teams/wizard?step=3&team_id={team_id}&admin_user_id={admin_user_id or ''}">
+              <input type="hidden" name="action" value="finish">
+              <button class="btn" type="submit">Fertig – weiter zur Übersicht →</button>
+            </form>
+          </div>
+        </div>
+        """
+        return render_template_string(layout("Team-Wizard – Schritt 3", body, u, APP_VERSION))
+
+    # ---- Step 4: Fertig ----
+    plan = db.execute("SELECT id, name FROM staffing_plans WHERE team_id=? LIMIT 1", (team_id,)).fetchone()
+    member_count = db.execute("SELECT COUNT(*) c FROM user_teams WHERE team_id=?", (team_id,)).fetchone()["c"]
+    lead_count = db.execute("SELECT COUNT(*) c FROM user_teams WHERE team_id=? AND is_lead=1", (team_id,)).fetchone()["c"]
+    db.close()
+
+    plan_link = (
+        f'<a class="btn btn-sm" href="/staffing?plan_id={plan["id"]}">📅 Besetzungsplan öffnen</a>'
+        if plan else ""
+    )
+    body = f"""
+    {flash_html()}
+    {indicator}
+    <div class="card">
+      <h3 style="margin-top:0;">✅ Team „{_html.escape(team['name'])}“ ist eingerichtet</h3>
+      <ul>
+        <li>{member_count} Mitglied(er) insgesamt, davon {lead_count} Leiter</li>
+        <li>Arbeitszeitmodell: {"nur feste Arbeitszeiten" if team["allowed_schedule_modes"] == "daily" else "alle Modelle erlaubt"}</li>
+        <li>Besetzungsplan: {"automatisch aus Arbeitszeiten" if plan else "kein Besetzungsplan angelegt"}</li>
+      </ul>
+      <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:12px;">
+        <a class="btn primary btn-sm" href="/admin#acc-teams">Zur Team-Verwaltung</a>
+        {plan_link}
+        <a class="btn btn-sm" href="/admin/teams/wizard?step=3&team_id={team_id}&admin_user_id={admin_user_id or ''}">+ Weiteren Mitarbeiter anlegen</a>
+      </div>
+    </div>
+    """
+    return render_template_string(layout("Team-Wizard – Fertig", body, u, APP_VERSION))
 
 
 _MONTH_NAMES = ["", "Januar", "Februar", "März", "April", "Mai", "Juni",
@@ -6434,12 +6829,33 @@ def _get_staffing_week_data(plan_id: int) -> dict:
         "SELECT * FROM staffing_slots WHERE plan_id=? ORDER BY COALESCE(time_from,'99:99'), sort_order",
         (plan_id,)
     ).fetchall()
-    assignments = db.execute("""
-        SELECT sa.*, u.username, u.display_name
-        FROM staffing_assignments sa
-        JOIN users u ON u.id = sa.user_id
-        WHERE sa.slot_id IN (SELECT id FROM staffing_slots WHERE plan_id=?)
-    """, (plan_id,)).fetchall()
+    try:
+        _plan_row = db.execute("SELECT lead_label, auto_derive, team_id FROM staffing_plans WHERE id=?", (plan_id,)).fetchone()
+        lead_label = (_plan_row["lead_label"] if _plan_row and _plan_row["lead_label"] else None) or "Leiter"
+        auto_derive = bool(_plan_row and _plan_row["auto_derive"])
+    except Exception:
+        _plan_row = None
+        lead_label = "Leiter"
+        auto_derive = False
+
+    if auto_derive and _plan_row and _plan_row["team_id"]:
+        members = db.execute("""
+            SELECT ut.user_id, ut.is_lead, u.username, u.display_name
+            FROM user_teams ut JOIN users u ON u.id = ut.user_id
+            WHERE ut.team_id=? AND u.is_active=1
+        """, (_plan_row["team_id"],)).fetchall()
+        assignments = [
+            {"slot_id": slot["id"], "user_id": m["user_id"], "is_lead": m["is_lead"],
+             "username": m["username"], "display_name": m["display_name"]}
+            for slot in slots for m in members
+        ]
+    else:
+        assignments = db.execute("""
+            SELECT sa.*, u.username, u.display_name
+            FROM staffing_assignments sa
+            JOIN users u ON u.id = sa.user_id
+            WHERE sa.slot_id IN (SELECT id FROM staffing_slots WHERE plan_id=?)
+        """, (plan_id,)).fetchall()
 
     assign_map = {}
     for a in assignments:
@@ -6456,11 +6872,6 @@ def _get_staffing_week_data(plan_id: int) -> dict:
             f"WHERE user_id IN ({ph}) AND date_from <= ? AND date_to >= ?",
             (*user_ids, d_to, d_from)
         ).fetchall()
-    try:
-        _plan_row = db.execute("SELECT lead_label FROM staffing_plans WHERE id=?", (plan_id,)).fetchone()
-        lead_label = (_plan_row["lead_label"] if _plan_row and _plan_row["lead_label"] else None) or "Leiter"
-    except Exception:
-        lead_label = "Leiter"
     db.close()
 
     _voc_cache_w: dict = {}
@@ -6544,12 +6955,31 @@ def _get_staffing_month_data(plan_id: int) -> dict:
         "SELECT * FROM staffing_slots WHERE plan_id=? ORDER BY COALESCE(time_from,'99:99'), sort_order",
         (plan_id,)
     ).fetchall()
-    assignments = db.execute("""
-        SELECT sa.*, u.username, u.display_name
-        FROM staffing_assignments sa
-        JOIN users u ON u.id = sa.user_id
-        WHERE sa.slot_id IN (SELECT id FROM staffing_slots WHERE plan_id=?)
-    """, (plan_id,)).fetchall()
+    try:
+        _plan_row_am = db.execute("SELECT auto_derive, team_id FROM staffing_plans WHERE id=?", (plan_id,)).fetchone()
+        auto_derive_m = bool(_plan_row_am and _plan_row_am["auto_derive"])
+    except Exception:
+        _plan_row_am = None
+        auto_derive_m = False
+
+    if auto_derive_m and _plan_row_am and _plan_row_am["team_id"]:
+        members_m = db.execute("""
+            SELECT ut.user_id, ut.is_lead, u.username, u.display_name
+            FROM user_teams ut JOIN users u ON u.id = ut.user_id
+            WHERE ut.team_id=? AND u.is_active=1
+        """, (_plan_row_am["team_id"],)).fetchall()
+        assignments = [
+            {"slot_id": slot["id"], "user_id": m["user_id"], "is_lead": m["is_lead"],
+             "username": m["username"], "display_name": m["display_name"]}
+            for slot in slots for m in members_m
+        ]
+    else:
+        assignments = db.execute("""
+            SELECT sa.*, u.username, u.display_name
+            FROM staffing_assignments sa
+            JOIN users u ON u.id = sa.user_id
+            WHERE sa.slot_id IN (SELECT id FROM staffing_slots WHERE plan_id=?)
+        """, (plan_id,)).fetchall()
 
     assign_map = {}
     for a in assignments:
@@ -7221,11 +7651,12 @@ def admin_staffing():
             default_min_s = max(1, int(request.form.get("default_min_staff", 2) or 2))
             require_lead  = 1 if request.form.get("require_lead") else 0
             lead_label    = request.form.get("lead_label", "").strip() or "Leiter"
+            auto_derive   = 1 if request.form.get("auto_derive") else 0
             if name and team_id:
                 db.execute(
                     "INSERT INTO staffing_plans (team_id, name, description, "
-                    "default_min_staff, require_lead, lead_label) VALUES (?,?,?,?,?,?)",
-                    (team_id, name, desc, default_min_s, require_lead, lead_label)
+                    "default_min_staff, require_lead, lead_label, auto_derive) VALUES (?,?,?,?,?,?,?)",
+                    (team_id, name, desc, default_min_s, require_lead, lead_label, auto_derive)
                 )
                 db.commit()
                 add_flash(t("success.plan_created"), "success")
@@ -7233,10 +7664,11 @@ def admin_staffing():
         elif action == "edit_plan":
             _ep_pid        = int(request.form.get("plan_id", 0))
             _ep_lead_label = request.form.get("lead_label", "").strip() or "Leiter"
+            _ep_auto       = 1 if request.form.get("auto_derive") else 0
             if _ep_pid:
                 db.execute(
-                    "UPDATE staffing_plans SET lead_label=? WHERE id=?",
-                    (_ep_lead_label, _ep_pid)
+                    "UPDATE staffing_plans SET lead_label=?, auto_derive=? WHERE id=?",
+                    (_ep_lead_label, _ep_auto, _ep_pid)
                 )
                 db.commit()
                 add_flash(t("success.plan_updated"), "success")

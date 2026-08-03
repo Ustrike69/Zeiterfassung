@@ -25,7 +25,8 @@ def settings_view():
                       _render_calendar_integration_section, _render_icloud_settings_section,
                       _render_security_accordion, _sched_form_html, _sched_daily_blocks_html,
                       _normalize_schedule, _get_user_holiday_region, _get_webcal_url,
-                      _get_start_balance_minutes, _available_languages, _fmt_minutes_signed)
+                      _get_start_balance_minutes, _available_languages, _fmt_minutes_signed,
+                      _get_user_allowed_schedule_modes)
     bootstrap()
     u = current_user()
     sched = _get_user_schedule_current(u["id"])
@@ -691,7 +692,8 @@ function wizValidate(e){{
                   "/settings/schedule/add",
                   url_for("settings.settings_view") + "#acc-zeit",
                   show_auto_breaks=True,
-                  auto_breaks_enabled=auto_breaks_enabled
+                  auto_breaks_enabled=auto_breaks_enabled,
+                  allowed_modes=_get_user_allowed_schedule_modes(u["id"])
               )}
             </div>
           </div>'''}
@@ -1097,7 +1099,7 @@ def settings_schedule_edit(sid: int):
 def settings_schedule_add():
     from app import (bootstrap, add_flash, _parse_sched_form, _parse_sched_blocks_from_form,
                       _sched_save_blocks, _sched_save_exceptions_from_form,
-                      _sched_save_to_db, _set_pref_auto_breaks)
+                      _sched_save_to_db, _set_pref_auto_breaks, _get_user_allowed_schedule_modes)
     bootstrap()
     u = current_user()
     db = connect()
@@ -1109,7 +1111,7 @@ def settings_schedule_add():
         add_flash(t("settings.schedule_readonly"), "warning")
         db.close()
         return redirect(url_for("settings.settings_view") + "#acc-zeit")
-    sched = _parse_sched_form(request.form)
+    sched = _parse_sched_form(request.form, allowed_modes=_get_user_allowed_schedule_modes(u["id"]))
     if not sched["valid_from"]:
         add_flash(t("flash.error.date_format"), "error")
         db.close()
@@ -1586,7 +1588,7 @@ def settings_save():
     from app import (bootstrap, add_flash, layout, flash_html, APP_VERSION, _fmt_date_de,
                       _parse_sched_form, _parse_sched_blocks_from_form,
                       _sched_save_blocks, _sched_save_exceptions_from_form,
-                      _sched_save_to_db, _set_pref_auto_breaks)
+                      _sched_save_to_db, _set_pref_auto_breaks, _get_user_allowed_schedule_modes)
     bootstrap()
     u = current_user()
 
@@ -1606,7 +1608,7 @@ def settings_save():
     except Exception:
         pass
 
-    sched = _parse_sched_form(request.form)
+    sched = _parse_sched_form(request.form, allowed_modes=_get_user_allowed_schedule_modes(u["id"]))
     if not sched["valid_from"]:
         add_flash(t("flash.error.date_format"), "error")
         return redirect("/settings")

@@ -302,6 +302,7 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
         "absences.save":        "Speichern",
         "absences.saved":       "Abwesenheit gespeichert.",
         "absences.saved_pending": "Abwesenheit beantragt – wartet auf Genehmigung.",
+        "absences.no_other_lead_present": "Achtung: Im Team \"{team}\" ist im gewählten Zeitraum kein weiterer Leiter anwesend.",
         "absences.deleted":     "Abwesenheit gelöscht.",
         "absences.updated":     "Abwesenheit aktualisiert.",
         "absences.overlaps":    "Überschneidung mit bestehender Abwesenheit.",
@@ -1142,6 +1143,8 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
         "staffing.default_min_staff":       "Standard Mindestbesetzung",
         "staffing.is_lead":                 "Ist Leiter",
         "staffing.readonly_hint":           "Du siehst nur deinen Team-Plan",
+        "staffing.auto_derive":             "Besetzung automatisch aus Arbeitszeiten ermitteln",
+        "staffing.auto_derive_hint":        "Besetzung wird automatisch aus den Arbeitszeiten der Team-Mitglieder ermittelt (keine manuelle Zuordnung nötig).",
 
         # ── Dev Mode ─────────────────────────────────────────────
         "dev.users_title":              "DEV - User wechseln",
@@ -1572,6 +1575,7 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
         "absences.save":        "Save",
         "absences.saved":       "Absence saved.",
         "absences.saved_pending": "Absence submitted – waiting for approval.",
+        "absences.no_other_lead_present": "Note: In team \"{team}\", no other lead is present during the selected period.",
         "absences.deleted":     "Absence deleted.",
         "absences.updated":     "Absence updated.",
         "absences.overlaps":    "Overlaps with an existing absence.",
@@ -2412,6 +2416,8 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
         "staffing.default_min_staff":       "Default min. staff",
         "staffing.is_lead":                 "Is lead",
         "staffing.readonly_hint":           "You can only see your team plan",
+        "staffing.auto_derive":             "Derive staffing automatically from working hours",
+        "staffing.auto_derive_hint":        "Staffing is derived automatically from team members' working hours (no manual assignment needed).",
 
         # ── Dev Mode ─────────────────────────────────────────────
         "dev.users_title":              "DEV - Switch User",

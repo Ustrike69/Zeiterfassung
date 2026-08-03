@@ -146,7 +146,7 @@ def _onboarding_step_indicator(current_step: int, show_step0: bool = False) -> s
 @core_bp.get("/onboarding")
 @login_required
 def onboarding():
-    from app import bootstrap, flash_html, FORM_ASSETS_JS, layout, APP_VERSION, _date_input, _PW_STRENGTH_JS, _get_user_schedule_current, _get_user_schedule_for_day, _fmt_minutes, _vacation_calc, _get_start_balance_minutes, _fmt_minutes_signed, _sched_daily_blocks_html, _fmt_date_de, _get_tracking_start
+    from app import bootstrap, flash_html, FORM_ASSETS_JS, layout, APP_VERSION, _date_input, _PW_STRENGTH_JS, _get_user_schedule_current, _get_user_schedule_for_day, _fmt_minutes, _vacation_calc, _get_start_balance_minutes, _fmt_minutes_signed, _sched_daily_blocks_html, _fmt_date_de, _get_tracking_start, _get_user_allowed_schedule_modes
     from auth import is_sysadmin as _is_sysadmin_ob
     import datetime
     import html as _html
@@ -245,6 +245,27 @@ def onboarding():
         cur_mode3 = sched.get("mode") or "weekly"
         sched_id3 = sched.get("id")
 
+        _allowed3 = _get_user_allowed_schedule_modes(u["id"])
+        if _allowed3 and cur_mode3 not in _allowed3:
+            cur_mode3 = _allowed3[0]
+        _mode_labels3 = {
+            "weekly": "Wochenarbeitszeit verteilen",
+            "daily_hours": "Sollstunden je Wochentag",
+            "daily": t('onboarding.sched_fixed'),
+        }
+        if _allowed3 and len(_allowed3) == 1:
+            mode_html3 = (
+                f'<div><b>{_mode_labels3[_allowed3[0]]}</b>'
+                f'<input type="hidden" name="mode" value="{_allowed3[0]}"></div>'
+            )
+        else:
+            _modes3 = _allowed3 or ["weekly", "daily_hours", "daily"]
+            mode_html3 = "<br>".join(
+                f'<label><input type="radio" name="mode" value="{m}" {"checked" if cur_mode3==m else ""} '
+                f'onchange="switchSchedMode(\'{m}\')"> {_mode_labels3[m]}</label>'
+                for m in _modes3
+            )
+
         body = f"""
         {flash_html()}
         {FORM_ASSETS_JS}
@@ -259,12 +280,7 @@ def onboarding():
             </div>
             <div style="margin-bottom:10px;">
               <label><b>Modus</b></label><br>
-              <label><input type="radio" name="mode" value="weekly" {"checked" if cur_mode3=="weekly" else ""}
-                     onchange="switchSchedMode('weekly')"> Wochenarbeitszeit verteilen</label><br>
-              <label><input type="radio" name="mode" value="daily_hours" {"checked" if cur_mode3=="daily_hours" else ""}
-                     onchange="switchSchedMode('daily_hours')"> Sollstunden je Wochentag</label><br>
-              <label><input type="radio" name="mode" value="daily" {"checked" if cur_mode3=="daily" else ""}
-                     onchange="switchSchedMode('daily')"> {t('onboarding.sched_fixed')}</label>
+              {mode_html3}
             </div>
             <div id="sec-weekly">
               <div style="margin-bottom:10px;">
@@ -422,7 +438,7 @@ def onboarding():
 @core_bp.post("/onboarding")
 @login_required
 def onboarding_post():
-    from app import bootstrap, add_flash, _vacation_calc, _set_start_balance_minutes, _parse_signed_hhmm_to_minutes, _get_tracking_start, _get_start_balance_minutes, _fmt_minutes_signed, _parse_date_input, _workday_bit, _parse_sched_blocks_from_form, _sched_save_blocks, _sched_save_exceptions_from_form, _set_vacation_year, _coerce_minutes
+    from app import bootstrap, add_flash, _vacation_calc, _set_start_balance_minutes, _parse_signed_hhmm_to_minutes, _get_tracking_start, _get_start_balance_minutes, _fmt_minutes_signed, _parse_date_input, _workday_bit, _parse_sched_blocks_from_form, _sched_save_blocks, _sched_save_exceptions_from_form, _set_vacation_year, _coerce_minutes, _get_user_allowed_schedule_modes
     from auth import validate_password, set_password, authenticate as _auth_check
     import datetime, re
     bootstrap()
@@ -489,6 +505,9 @@ def onboarding_post():
         mode = (request.form.get("mode") or "weekly").strip().lower()
         if mode not in ("weekly", "daily_hours", "daily"):
             mode = "weekly"
+        _allowed_step3 = _get_user_allowed_schedule_modes(u["id"])
+        if _allowed_step3 and mode not in _allowed_step3:
+            mode = _allowed_step3[0]
         weekly_hours_raw = (request.form.get("weekly_hours") or "0").strip().replace(",", ".")
         try:
             weekly_minutes = int(round(float(weekly_hours_raw) * 60))

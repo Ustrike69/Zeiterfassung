@@ -737,6 +737,20 @@ def init_db():
     db.execute("CREATE INDEX IF NOT EXISTS idx_staffing_overrides_user ON staffing_overrides(user_id)")
     db.execute("CREATE INDEX IF NOT EXISTS idx_staffing_day_accepted_plan ON staffing_day_accepted(plan_id)")
 
+    # v3.0.18 – Team-Erstellungs-Wizard
+    if not _col_exists(db, "teams", "allowed_schedule_modes"):
+        db.execute(
+            "ALTER TABLE teams ADD COLUMN allowed_schedule_modes TEXT DEFAULT NULL"
+        )
+    if not _col_exists(db, "user_teams", "is_lead"):
+        db.execute(
+            "ALTER TABLE user_teams ADD COLUMN is_lead INTEGER DEFAULT 0"
+        )
+    if not _col_exists(db, "staffing_plans", "auto_derive"):
+        db.execute(
+            "ALTER TABLE staffing_plans ADD COLUMN auto_derive INTEGER DEFAULT 0"
+        )
+
     db.commit()
     db.close()
 

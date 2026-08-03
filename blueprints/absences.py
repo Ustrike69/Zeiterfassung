@@ -178,7 +178,8 @@ def absences_new_post():
     from app import (bootstrap, add_flash, _parse_date_input, _resolve_comment_from_form,
                      _validate_absence_dates, _is_range_locked, _range_before_start_date,
                      _get_user_enabled_absence_type_ids, _vacation_limit_check, _fmt_vac_days,
-                     _has_overlap, _send_approval_request_mail, _sync_to_icloud, app)
+                     _has_overlap, _send_approval_request_mail, _sync_to_icloud, app,
+                     _check_other_leads_absent)
     from flask import session
     bootstrap()
     u = current_user()
@@ -276,6 +277,11 @@ def absences_new_post():
         except Exception as _e:
             current_app.logger.error("iCloud Sync Fehler (new): %s", _e)
         add_flash(t("absences.saved"), "success")
+
+    _warn_teams = _check_other_leads_absent(u["id"], date_from, date_to)
+    for _tn in _warn_teams:
+        add_flash(t("absences.no_other_lead_present").format(team=_tn), "warning")
+
     return redirect(url_for("absences.absences_list"))
 
 

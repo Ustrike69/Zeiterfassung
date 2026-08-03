@@ -36,7 +36,7 @@ from blueprints.calendar import calendar_routes_bp
 from blueprints.dev import dev_bp
 
 
-APP_VERSION = "v3.0.17"
+APP_VERSION = "v3.0.18"
 
 IS_DEV = os.environ.get("ZEITERFASSUNG_DEV_MODE") == "1"
 if IS_DEV:
@@ -1930,12 +1930,45 @@ def _default_workdays_mask() -> int:
     return sum(_workday_bit(i) for i in range(5))
 
 
-def _parse_sched_form(form) -> dict:
+def _get_user_allowed_schedule_modes(user_id: int) -> list[str] | None:
+    """Returns the list of schedule modes allowed for this user's team(s), or None if unrestricted.
+
+    If the user belongs to multiple teams with conflicting restrictions, the
+    intersection is used; if that intersection would be empty, fail open
+    (return None) rather than locking the user out entirely.
+    """
+    try:
+        db = connect()
+        rows = db.execute(
+            "SELECT t.allowed_schedule_modes FROM user_teams ut "
+            "JOIN teams t ON t.id = ut.team_id WHERE ut.user_id=?",
+            (user_id,)
+        ).fetchall()
+        db.close()
+    except Exception:
+        return None
+    restrictions = [
+        set(x.strip() for x in r["allowed_schedule_modes"].split(",") if x.strip())
+        for r in rows if r["allowed_schedule_modes"]
+    ]
+    if not restrictions:
+        return None
+    combined = restrictions[0]
+    for r in restrictions[1:]:
+        combined &= r
+    if not combined:
+        return None
+    return [m for m in ("weekly", "daily_hours", "daily") if m in combined]
+
+
+def _parse_sched_form(form, allowed_modes: list[str] | None = None) -> dict:
     """Parse schedule form fields into a normalized dict."""
     valid_from = _parse_date_input(form.get("valid_from") or "") or ""
     mode = (form.get("mode") or "weekly").strip().lower()
     if mode not in ("weekly", "daily_hours", "daily"):
         mode = "weekly"
+    if allowed_modes and mode not in allowed_modes:
+        mode = allowed_modes[0]
     weekly_hours_raw = (form.get("weekly_hours") or "0").strip().replace(",", ".")
     try:
         weekly_minutes = int(round(float(weekly_hours_raw) * 60))
@@ -2189,7 +2222,8 @@ def _sched_daily_blocks_html(sched_id, mode: str,
 
 
 def _sched_form_html(sched, action_url: str, back_url: str, show_auto_breaks: bool = False,
-                     auto_breaks_enabled: bool = False, sched_id: int = None) -> str:
+                     auto_breaks_enabled: bool = False, sched_id: int = None,
+                     allowed_modes: list[str] | None = None) -> str:
     """Return the complete <form> HTML for creating/editing a schedule."""
     def chk(bit):
         return "checked" if (int(sched.get("workdays_mask", 0)) & bit) else ""
@@ -2199,8 +2233,28 @@ def _sched_form_html(sched, action_url: str, back_url: str, show_auto_breaks: bo
 
     vf = sched.get("valid_from") or datetime.date.today().isoformat()
     mode = (sched.get("mode") or "weekly").lower()
+    if allowed_modes and mode not in allowed_modes:
+        mode = allowed_modes[0]
     wh = f"{(int(sched.get('weekly_minutes', 0)) / 60):g}"
     block_chk = "checked" if int(sched.get("block_weekends_holidays", 1)) else ""
+
+    _mode_labels = {
+        "weekly": "Wochenarbeitszeit verteilen",
+        "daily_hours": "Sollstunden je Wochentag",
+        "daily": t('onboarding.sched_fixed'),
+    }
+    if allowed_modes and len(allowed_modes) == 1:
+        mode_html = (
+            f'<div><b>{_mode_labels[allowed_modes[0]]}</b>'
+            f'<input type="hidden" name="mode" value="{allowed_modes[0]}"></div>'
+        )
+    else:
+        _modes = allowed_modes or ["weekly", "daily_hours", "daily"]
+        mode_html = "<br>".join(
+            f'<label><input type="radio" name="mode" value="{m}" {"checked" if mode==m else ""} '
+            f'onchange="switchSchedModeForm(\'{m}\')"> {_mode_labels[m]}</label>'
+            for m in _modes
+        )
 
     auto_breaks_html = ""
     if show_auto_breaks:
@@ -2220,12 +2274,7 @@ def _sched_form_html(sched, action_url: str, back_url: str, show_auto_breaks: bo
         {auto_breaks_html}
         <div style="margin-bottom:10px;">
           <label><b>Modus</b></label><br>
-          <label><input type="radio" name="mode" value="weekly" {"checked" if mode=="weekly" else ""}
-                 onchange="switchSchedModeForm('weekly')"> Wochenarbeitszeit verteilen</label><br>
-          <label><input type="radio" name="mode" value="daily_hours" {"checked" if mode=="daily_hours" else ""}
-                 onchange="switchSchedModeForm('daily_hours')"> Sollstunden je Wochentag</label><br>
-          <label><input type="radio" name="mode" value="daily" {"checked" if mode=="daily" else ""}
-                 onchange="switchSchedModeForm('daily')"> {t('onboarding.sched_fixed')}</label>
+          {mode_html}
         </div>
         <div id="sform-weekly" style="">
           <div style="margin-bottom:10px;">
@@ -3033,6 +3082,40 @@ def _has_overlap(conn, user_id: int, date_from: str, date_to: str, exclude_id=No
         params.append(exclude_id)
     r = conn.execute(sql, params).fetchone()
     return (r["c"] if r else 0) > 0
+
+
+def _check_other_leads_absent(user_id: int, date_from: str, date_to: str) -> list[str]:
+    """For each team the user leads (user_teams.is_lead=1), check whether at least
+    one *other* lead of that team is fully present (no overlapping absence) during
+    the given date range. Returns the names of teams where no other lead is present.
+    """
+    warn_teams: list[str] = []
+    try:
+        db = connect()
+        led_teams = db.execute(
+            "SELECT t.id, t.name FROM user_teams ut JOIN teams t ON t.id = ut.team_id "
+            "WHERE ut.user_id=? AND ut.is_lead=1",
+            (user_id,)
+        ).fetchall()
+        for team in led_teams:
+            other_leads = db.execute(
+                "SELECT user_id FROM user_teams WHERE team_id=? AND is_lead=1 AND user_id<>?",
+                (team["id"], user_id)
+            ).fetchall()
+            if not other_leads:
+                warn_teams.append(team["name"])
+                continue
+            someone_present = False
+            for ol in other_leads:
+                if not _has_overlap(db, ol["user_id"], date_from, date_to):
+                    someone_present = True
+                    break
+            if not someone_present:
+                warn_teams.append(team["name"])
+        db.close()
+    except Exception:
+        pass
+    return warn_teams
 
 
 FIXED_REMARKS: list[str] = []  # Flextag and Verdi are now dedicated absence types
@@ -7361,12 +7444,33 @@ def _get_staffing_week_data(plan_id: int) -> dict:
         "SELECT * FROM staffing_slots WHERE plan_id=? ORDER BY COALESCE(time_from,'99:99'), sort_order",
         (plan_id,)
     ).fetchall()
-    assignments = db.execute("""
-        SELECT sa.*, u.username, u.display_name
-        FROM staffing_assignments sa
-        JOIN users u ON u.id = sa.user_id
-        WHERE sa.slot_id IN (SELECT id FROM staffing_slots WHERE plan_id=?)
-    """, (plan_id,)).fetchall()
+    try:
+        _plan_row = db.execute("SELECT lead_label, auto_derive, team_id FROM staffing_plans WHERE id=?", (plan_id,)).fetchone()
+        lead_label = (_plan_row["lead_label"] if _plan_row and _plan_row["lead_label"] else None) or "Leiter"
+        auto_derive = bool(_plan_row and _plan_row["auto_derive"])
+    except Exception:
+        _plan_row = None
+        lead_label = "Leiter"
+        auto_derive = False
+
+    if auto_derive and _plan_row and _plan_row["team_id"]:
+        members = db.execute("""
+            SELECT ut.user_id, ut.is_lead, u.username, u.display_name
+            FROM user_teams ut JOIN users u ON u.id = ut.user_id
+            WHERE ut.team_id=? AND u.is_active=1
+        """, (_plan_row["team_id"],)).fetchall()
+        assignments = [
+            {"slot_id": slot["id"], "user_id": m["user_id"], "is_lead": m["is_lead"],
+             "username": m["username"], "display_name": m["display_name"]}
+            for slot in slots for m in members
+        ]
+    else:
+        assignments = db.execute("""
+            SELECT sa.*, u.username, u.display_name
+            FROM staffing_assignments sa
+            JOIN users u ON u.id = sa.user_id
+            WHERE sa.slot_id IN (SELECT id FROM staffing_slots WHERE plan_id=?)
+        """, (plan_id,)).fetchall()
 
     assign_map = {}
     for a in assignments:
@@ -7383,11 +7487,6 @@ def _get_staffing_week_data(plan_id: int) -> dict:
             f"WHERE user_id IN ({ph}) AND date_from <= ? AND date_to >= ?",
             (*user_ids, d_to, d_from)
         ).fetchall()
-    try:
-        _plan_row = db.execute("SELECT lead_label FROM staffing_plans WHERE id=?", (plan_id,)).fetchone()
-        lead_label = (_plan_row["lead_label"] if _plan_row and _plan_row["lead_label"] else None) or "Leiter"
-    except Exception:
-        lead_label = "Leiter"
     db.close()
 
     _voc_cache_w: dict = {}
@@ -7471,12 +7570,31 @@ def _get_staffing_month_data(plan_id: int) -> dict:
         "SELECT * FROM staffing_slots WHERE plan_id=? ORDER BY COALESCE(time_from,'99:99'), sort_order",
         (plan_id,)
     ).fetchall()
-    assignments = db.execute("""
-        SELECT sa.*, u.username, u.display_name
-        FROM staffing_assignments sa
-        JOIN users u ON u.id = sa.user_id
-        WHERE sa.slot_id IN (SELECT id FROM staffing_slots WHERE plan_id=?)
-    """, (plan_id,)).fetchall()
+    try:
+        _plan_row_am = db.execute("SELECT auto_derive, team_id FROM staffing_plans WHERE id=?", (plan_id,)).fetchone()
+        auto_derive_m = bool(_plan_row_am and _plan_row_am["auto_derive"])
+    except Exception:
+        _plan_row_am = None
+        auto_derive_m = False
+
+    if auto_derive_m and _plan_row_am and _plan_row_am["team_id"]:
+        members_m = db.execute("""
+            SELECT ut.user_id, ut.is_lead, u.username, u.display_name
+            FROM user_teams ut JOIN users u ON u.id = ut.user_id
+            WHERE ut.team_id=? AND u.is_active=1
+        """, (_plan_row_am["team_id"],)).fetchall()
+        assignments = [
+            {"slot_id": slot["id"], "user_id": m["user_id"], "is_lead": m["is_lead"],
+             "username": m["username"], "display_name": m["display_name"]}
+            for slot in slots for m in members_m
+        ]
+    else:
+        assignments = db.execute("""
+            SELECT sa.*, u.username, u.display_name
+            FROM staffing_assignments sa
+            JOIN users u ON u.id = sa.user_id
+            WHERE sa.slot_id IN (SELECT id FROM staffing_slots WHERE plan_id=?)
+        """, (plan_id,)).fetchall()
 
     assign_map = {}
     for a in assignments:

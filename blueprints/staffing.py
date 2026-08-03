@@ -50,16 +50,23 @@ def staffing_day_view():
         ).fetchall()
 
         team_users = db.execute("""
-            SELECT u.id, u.username, u.display_name
+            SELECT u.id, u.username, u.display_name, ut.is_lead
             FROM users u JOIN user_teams ut ON ut.user_id=u.id
             WHERE ut.team_id=? AND u.is_active=1 ORDER BY u.display_name
         """, (plan["team_id"],)).fetchall()
 
-        assignments = db.execute("""
-            SELECT sa.*, u.username, u.display_name
-            FROM staffing_assignments sa JOIN users u ON u.id=sa.user_id
-            WHERE sa.slot_id IN (SELECT id FROM staffing_slots WHERE plan_id=?)
-        """, (plan_id,)).fetchall()
+        if "auto_derive" in plan.keys() and plan["auto_derive"]:
+            assignments = [
+                {"slot_id": slot["id"], "user_id": tu["id"], "is_lead": tu["is_lead"],
+                 "username": tu["username"], "display_name": tu["display_name"]}
+                for slot in slots for tu in team_users
+            ]
+        else:
+            assignments = db.execute("""
+                SELECT sa.*, u.username, u.display_name
+                FROM staffing_assignments sa JOIN users u ON u.id=sa.user_id
+                WHERE sa.slot_id IN (SELECT id FROM staffing_slots WHERE plan_id=?)
+            """, (plan_id,)).fetchall()
         assign_map = {}
         for a in assignments:
             assign_map.setdefault(a["slot_id"], []).append(a)
