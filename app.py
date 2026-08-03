@@ -5954,7 +5954,20 @@ def _render_admin_teams_inline(teams, all_users, team_members) -> str:
         </div>"""
 
     return f"""
-      <!-- Neues Team -->
+      <!-- Team-Wizard -->
+      <div style="background:var(--ca);border:1px solid var(--br);border-radius:10px;
+                  padding:16px;margin-bottom:1rem;display:flex;align-items:center;
+                  justify-content:space-between;gap:12px;flex-wrap:wrap;">
+        <div>
+          <strong>🧙 Team-Erstellungs-Wizard</strong>
+          <p class="small" style="color:var(--mu);margin:4px 0 0;">
+            Führt Schritt für Schritt durch Team-Anlage, Team-Admin, Mitarbeiter/Leiter/Azubi
+            und optional einen automatischen Besetzungsplan.
+          </p>
+        </div>
+        <a class="btn primary btn-sm" href="/admin/teams/wizard?step=1">Wizard starten →</a>
+      </div>
+      <!-- Neues Team (manuell) -->
       <div style="background:var(--ca);border:1px solid var(--br);border-radius:10px;
                   padding:16px;margin-bottom:1.5rem;">
         <h3 style="margin:0 0 12px;">{t('admin.add_team')}</h3>
@@ -6033,6 +6046,11 @@ def _render_admin_staffing_inline(teams, plans, slots, all_assignments, u) -> st
             pid = p["id"]
             pname = _html.escape(p["name"])
             plan_slots = slots_by_plan.get(pid, [])
+            _plan_auto2 = bool(p["auto_derive"]) if "auto_derive" in p.keys() else False
+            _auto_derive_note = (
+                f'<p style="font-size:12px;color:var(--mu);">'
+                f'⚙ {t("staffing.auto_derive_hint")}</p>'
+            )
 
             slots_html = ""
             for s in plan_slots:
@@ -6198,7 +6216,8 @@ def _render_admin_staffing_inline(teams, plans, slots, all_assignments, u) -> st
                       }})();</script>
                     </form>
                   </div>
-                  {no_members}
+                  {no_members if not _plan_auto2 else ""}
+                  {_auto_derive_note if _plan_auto2 else f'''
                   <div class="slot-body">
                     <div class="assign-col">
                       <h6>{t('staffing.available')}</h6>
@@ -6219,6 +6238,7 @@ def _render_admin_staffing_inline(teams, plans, slots, all_assignments, u) -> st
                   </div>
                   <button class="btn primary btn-sm" style="margin-top:8px;"
                           onclick="saveAssignments({sid})">{t('btn.save')}</button>
+                  '''}
                 </div>"""
 
             wd_checkboxes = "".join(
@@ -6243,6 +6263,10 @@ def _render_admin_staffing_inline(teams, plans, slots, all_assignments, u) -> st
                   <input type="text" name="lead_label" value="{_plan_lead_lbl2}"
                          maxlength="30" placeholder="Leiter"
                          style="font-size:12px;padding:3px 6px;border-radius:4px;width:120px;">
+                  <label style="font-size:12px;color:var(--mu);display:flex;align-items:center;gap:4px;">
+                    <input type="checkbox" name="auto_derive" value="1" {"checked" if _plan_auto2 else ""}>
+                    {t("staffing.auto_derive")}
+                  </label>
                   <button class="btn btn-sm" type="submit"
                           style="font-size:12px;padding:3px 8px;">{t("btn.save")}</button>
                 </form>
@@ -6372,6 +6396,12 @@ def _render_admin_staffing_inline(teams, plans, slots, all_assignments, u) -> st
                          placeholder="z.B. Arzt, Leiter, Supervisor"
                          style="display:block;margin-top:4px;width:180px;">
                   <small style="color:var(--mu);">{t('staffing.lead_label_hint')}</small>
+                </div>
+                <div style="display:flex;align-items:flex-end;padding-bottom:6px;">
+                  <label style="display:flex;align-items:center;gap:6px;font-size:12px;cursor:pointer;">
+                    <input type="checkbox" name="auto_derive" value="1">
+                    {t('staffing.auto_derive')}
+                  </label>
                 </div>
                 <button class="btn primary btn-sm" type="submit">{t('btn.add')}</button>
               </div>
