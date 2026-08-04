@@ -36,7 +36,7 @@ from blueprints.calendar import calendar_routes_bp
 from blueprints.dev import dev_bp
 
 
-APP_VERSION = "v3.0.19.dev8"
+APP_VERSION = "v3.0.19.dev10"
 
 IS_DEV = os.environ.get("ZEITERFASSUNG_DEV_MODE") == "1"
 if IS_DEV:
@@ -465,35 +465,66 @@ def layout(title, body, user, version, show_back=True):
 
 
 _bootstrap_done = False
+_approver_sub_expire_date = None
+
+
+def _expire_approver_substitutes():
+    """Setzt is_approver zurück, wenn eine befristete Vertretung
+    abgelaufen ist und keine andere aktive Vertretung mehr besteht."""
+    db = connect()
+    try:
+        today = datetime.date.today().isoformat()
+        expired = db.execute("""
+            SELECT * FROM approver_substitutes
+            WHERE active=1 AND date_to < ? AND substitute_was_approver=0
+        """, (today,)).fetchall()
+        for row in expired:
+            other_active = db.execute("""
+                SELECT COUNT(*) as c FROM approver_substitutes
+                WHERE substitute_user_id=? AND active=1 AND date_to >= ? AND id!=?
+            """, (row["substitute_user_id"], today, row["id"])).fetchone()
+            if other_active["c"] == 0:
+                db.execute("UPDATE users SET is_approver=0 WHERE id=?", (row["substitute_user_id"],))
+            db.execute("UPDATE approver_substitutes SET active=0 WHERE id=?", (row["id"],))
+        db.commit()
+    finally:
+        db.close()
+
 
 def bootstrap():
-    global _bootstrap_done
-    if _bootstrap_done:
-        return
-    import threading as _threading
-    import fcntl as _fcntl
-    _lock_path = os.path.join(os.path.dirname(db_path()), ".bootstrap.lock")
-    try:
-        with open(_lock_path, "w") as _lf:
-            _fcntl.flock(_lf, _fcntl.LOCK_EX)
-            if not _bootstrap_done:
-                _bootstrap_done = True
-                init_db()
-                seed_defaults()
-                _ensure_user_schedules_schema()
-                _ensure_user_prefs_schema()
-                _ensure_expected_override_schema()
-                _ensure_vacation_schema()
-                _ensure_vacation_carryover_schema()
-                _ensure_business_trips_schema()
-                _ensure_contoured_days_schema()
-                seed_all_regions_if_needed()
-                _auto_lock_expired_users()
-    except Exception as _be:
-        import logging as _lg
-        _lg.getLogger(__name__).error(f"bootstrap error: {_be}")
+    global _bootstrap_done, _approver_sub_expire_date
+    if not _bootstrap_done:
+        import threading as _threading
+        import fcntl as _fcntl
+        _lock_path = os.path.join(os.path.dirname(db_path()), ".bootstrap.lock")
+        try:
+            with open(_lock_path, "w") as _lf:
+                _fcntl.flock(_lf, _fcntl.LOCK_EX)
+                if not _bootstrap_done:
+                    _bootstrap_done = True
+                    init_db()
+                    seed_defaults()
+                    _ensure_user_schedules_schema()
+                    _ensure_user_prefs_schema()
+                    _ensure_expected_override_schema()
+                    _ensure_vacation_schema()
+                    _ensure_vacation_carryover_schema()
+                    _ensure_business_trips_schema()
+                    _ensure_contoured_days_schema()
+                    seed_all_regions_if_needed()
+                    _auto_lock_expired_users()
+        except Exception as _be:
+            import logging as _lg
+            _lg.getLogger(__name__).error(f"bootstrap error: {_be}")
 
-
+    _today_iso = datetime.date.today().isoformat()
+    if _approver_sub_expire_date != _today_iso:
+        _approver_sub_expire_date = _today_iso
+        try:
+            _expire_approver_substitutes()
+        except Exception as _ee:
+            import logging as _lg2
+            _lg2.getLogger(__name__).error(f"_expire_approver_substitutes error: {_ee}")
 
 
 def _ensure_user_schedules_schema() -> None:

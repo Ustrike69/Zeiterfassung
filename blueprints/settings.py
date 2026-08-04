@@ -1,7 +1,7 @@
 """
 Blueprint: Benutzer-Einstellungen.
 """
-from flask import Blueprint, request, redirect, url_for, current_app
+from flask import Blueprint, request, redirect, url_for, current_app, abort
 from db import connect
 from auth import login_required, admin_required, current_user, is_sysadmin
 from auth import set_password, set_totp, disable_totp, get_totp_row, update_totp_backup_codes
@@ -35,6 +35,19 @@ def settings_view():
     cur_sched = _get_user_schedule_for_day(u["id"], today_iso)
     cur_id = (cur_sched or {}).get("id")
     auto_breaks_enabled = _get_pref_auto_breaks(u["id"]) == 1
+
+    _sub_rows = []
+    if u.get("is_approver"):
+        _sdb = connect()
+        _sub_rows = _sdb.execute("""
+            SELECT aps.id, aps.substitute_user_id, aps.date_from, aps.date_to,
+                   us.display_name, us.username
+            FROM approver_substitutes aps
+            JOIN users us ON us.id = aps.substitute_user_id
+            WHERE aps.original_approver_id=? AND aps.active=1
+            ORDER BY aps.date_from DESC
+        """, (u["id"],)).fetchall()
+        _sdb.close()
 
     # Urlaub (Inline in Einstellungen)
     vac_year = int(datetime.date.today().year)
@@ -485,6 +498,58 @@ def settings_view():
     }
     _rollover_lbl = _rollover_label_map.get(_rollover_mode, _rollover_mode)
 
+    _approver_sub_section = ""
+    if u.get("is_approver"):
+        _sdb2 = connect()
+        _all_active = _sdb2.execute(
+            "SELECT id, display_name, username FROM users WHERE is_active=1 AND id!=? ORDER BY display_name",
+            (u["id"],)
+        ).fetchall()
+        _sdb2.close()
+        _user_opts = "".join(
+            f'<option value="{r["id"]}">{_html.escape(r["display_name"] or r["username"])}</option>'
+            for r in _all_active
+        )
+        _existing_subs = "".join(
+            f'<div style="display:flex;justify-content:space-between;align-items:center;'
+            f'padding:6px 0;border-bottom:1px solid var(--bd);">'
+            f'<span>{_html.escape(s["display_name"] or s["username"])} '
+            f'({_fmt_date_de(s["date_from"])} – {_fmt_date_de(s["date_to"])})</span>'
+            f'<form method="post" action="/settings/approver-substitute/{s["id"]}/delete" style="display:inline;">'
+            f'<button class="btn btn-sm danger" type="submit">✕</button></form>'
+            f'</div>'
+            for s in _sub_rows
+        ) or '<p class="small" style="color:var(--mu);">Keine aktive Vertretung.</p>'
+
+        _approver_sub_section = f'''
+        <div class="card" style="margin-top:16px;">
+          <h3>👤 Vertretung bei Abwesenheit (Genehmigungen)</h3>
+          <p class="small" style="color:var(--mu);">
+            Benenne eine Vertretung für den Zeitraum deiner Abwesenheit.
+            Falls die Person noch kein Genehmiger ist, erhält sie die
+            Rolle automatisch befristet bis zum Ende dieses Zeitraums.
+          </p>
+          {_existing_subs}
+          <form method="post" action="/settings/approver-substitute" style="margin-top:10px;">
+            <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:flex-end;">
+              <div>
+                <label>Vertreter</label><br>
+                <select name="substitute_user_id" required>{_user_opts}</select>
+              </div>
+              <div>
+                <label>Von</label><br>
+                <input type="date" name="date_from" required>
+              </div>
+              <div>
+                <label>Bis</label><br>
+                <input type="date" name="date_to" required>
+              </div>
+              <button class="btn primary" type="submit">Vertretung festlegen</button>
+            </div>
+          </form>
+        </div>
+        '''
+
     body = f"""
     {flash_html()}
 <style>
@@ -631,6 +696,8 @@ function wizValidate(e){{
 
     <!-- 2. Sicherheit -->
     {_render_security_accordion(u, _totp_enabled)}
+
+    {_approver_sub_section}
 
     <!-- 3. Urlaub -->
     <div class="acc">
@@ -1723,5 +1790,78 @@ def settings_contouring_toggle():
         db.close()
         add_flash(t("flash.success.booking_enabled").format(date=_fmt_date_de(start_date)), "success")
     return redirect("/settings")
+
+
+@settings_bp.post("/settings/approver-substitute")
+@login_required
+def settings_approver_substitute_save():
+    from app import bootstrap, add_flash
+    bootstrap()
+    u = current_user()
+    if not u.get("is_approver"):
+        abort(403)
+    sub_id = request.form.get("substitute_user_id", type=int)
+    date_from = (request.form.get("date_from") or "").strip()
+    date_to = (request.form.get("date_to") or "").strip()
+    if not (sub_id and date_from and date_to) or date_from > date_to:
+        add_flash("Ungültige Eingabe.", "danger")
+        return redirect(url_for("settings.settings_view"))
+
+    db = connect()
+    try:
+        target = db.execute("SELECT id, is_approver FROM users WHERE id=? AND is_active=1", (sub_id,)).fetchone()
+        if not target:
+            add_flash("Benutzer nicht gefunden.", "danger")
+            return redirect(url_for("settings.settings_view"))
+
+        was_approver = int(bool(target["is_approver"]))
+        db.execute("""
+            INSERT INTO approver_substitutes
+            (original_approver_id, substitute_user_id, date_from, date_to, substitute_was_approver, active)
+            VALUES (?,?,?,?,?,1)
+        """, (u["id"], sub_id, date_from, date_to, was_approver))
+
+        # Vertreter sofort zum Genehmiger machen, falls noch nicht
+        if not was_approver:
+            db.execute("UPDATE users SET is_approver=1 WHERE id=?", (sub_id,))
+
+        db.commit()
+        add_flash("Vertretung festgelegt.", "success")
+    finally:
+        db.close()
+    return redirect(url_for("settings.settings_view"))
+
+
+@settings_bp.post("/settings/approver-substitute/<int:sub_id>/delete")
+@login_required
+def settings_approver_substitute_delete(sub_id: int):
+    from app import bootstrap, add_flash
+    bootstrap()
+    u = current_user()
+    db = connect()
+    try:
+        row = db.execute(
+            "SELECT * FROM approver_substitutes WHERE id=? AND original_approver_id=?",
+            (sub_id, u["id"])
+        ).fetchone()
+        if not row:
+            abort(404)
+        db.execute("UPDATE approver_substitutes SET active=0 WHERE id=?", (sub_id,))
+
+        # Falls der Vertreter die Rolle nur befristet hatte UND aktuell
+        # keine andere aktive Vertretung mehr besitzt, is_approver zurücksetzen
+        if not row["substitute_was_approver"]:
+            other_active = db.execute("""
+                SELECT COUNT(*) as c FROM approver_substitutes
+                WHERE substitute_user_id=? AND active=1 AND id!=?
+            """, (row["substitute_user_id"], sub_id)).fetchone()
+            if other_active["c"] == 0:
+                db.execute("UPDATE users SET is_approver=0 WHERE id=?", (row["substitute_user_id"],))
+
+        db.commit()
+        add_flash("Vertretung entfernt.", "success")
+    finally:
+        db.close()
+    return redirect(url_for("settings.settings_view"))
 
 
