@@ -900,12 +900,28 @@ def index():
         return redirect("/admin")
     today = datetime.date.today()
 
-    # Saldo (Stand Vortag)
-    yesterday_balance = today - datetime.timedelta(days=1)
-    balance_minutes = _calc_balance_end_at(u["id"], yesterday_balance.isoformat())
+    # Saldo — Stand heute, falls bereits ein Zeitblock für heute erfasst
+    # wurde, sonst Stand Vortag (heutiger Tag ist sonst noch nicht
+    # abgeschlossen und würde fälschlich als volle Minusstunde zählen)
+    _today_iso = today.isoformat()
+    _db_bal_check = connect()
+    try:
+        _has_today_entry = _db_bal_check.execute(
+            "SELECT 1 FROM time_blocks WHERE user_id=? AND day=? LIMIT 1",
+            (u["id"], _today_iso)
+        ).fetchone()
+    finally:
+        _db_bal_check.close()
+
+    if _has_today_entry:
+        balance_ref_date = today
+    else:
+        balance_ref_date = today - datetime.timedelta(days=1)
+
+    balance_minutes = _calc_balance_end_at(u["id"], balance_ref_date.isoformat())
     balance_str = _fmt_minutes_signed(balance_minutes)
     balance_color = "var(--ok)" if balance_minutes >= 0 else "var(--danger)"
-    balance_date_de = _fmt_date_de(yesterday_balance.isoformat())
+    balance_date_de = _fmt_date_de(balance_ref_date.isoformat())
 
     # Resturlaub
     year = today.year
