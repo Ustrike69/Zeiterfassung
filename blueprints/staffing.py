@@ -98,6 +98,8 @@ def staffing_day_view():
     finally:
         db.close()
 
+    lead_uids = {tu["id"] for tu in team_users if tu["is_lead"]}
+
     slot_data = []
     for slot in slots:
         if not _slot_applies_on_date(slot, iso_date, plan_id=plan_id):
@@ -114,11 +116,15 @@ def staffing_day_view():
         absent_in_slot = [a for a in assigned if a["user_id"] in absent_ids]
         count = len(present)
         min_s = slot["min_staff"]
-        status = "ok" if count >= min_s else ("warn" if count > 0 else "empty")
+        min_l = int(slot["min_lead"] or 0)
+        lead_present_count = sum(1 for a in present if a["user_id"] in lead_uids)
+        lead_ok = (lead_present_count >= min_l) if min_l > 0 else True
+        status = "ok" if (count >= min_s and lead_ok) else ("warn" if count > 0 else "empty")
         slot_data.append({
             "slot": slot, "present": present, "absent": absent_in_slot,
             "overrides": override_users, "count": count,
-            "min_staff": min_s, "status": status,
+            "min_staff": min_s, "min_lead": min_l, "lead_missing": (min_l > 0 and lead_present_count == 0),
+            "status": status,
         })
 
     body = _render_staffing_day(
