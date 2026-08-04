@@ -115,8 +115,14 @@ def my_schedule_view():
         </table>
         """
     else:
-        start = today - datetime.timedelta(days=today.weekday())
-        days = [start + datetime.timedelta(days=i) for i in range(28)]
+        _start_arg = request.args.get("start", "")
+        try:
+            _monday = datetime.date.fromisoformat(_start_arg)
+            _monday = _monday - datetime.timedelta(days=_monday.weekday())
+        except (ValueError, TypeError):
+            _monday = today - datetime.timedelta(days=today.weekday())
+
+        days = [_monday + datetime.timedelta(days=i) for i in range(28)]
         rows_html = ""
         for d in days:
             iso = d.isoformat()
@@ -132,7 +138,20 @@ def my_schedule_view():
                 f'<td style="padding:5px 8px;">{_icon}{_html.escape(text)}</td>'
                 f'</tr>'
             )
+
+        _prev_start = (_monday - datetime.timedelta(days=28)).isoformat()
+        _next_start = (_monday + datetime.timedelta(days=28)).isoformat()
+        _this_start = (today - datetime.timedelta(days=today.weekday())).isoformat()
+        _range_end = days[-1]
+        _range_label = f'{_monday.strftime("%d.%m.")} – {_range_end.strftime("%d.%m.%Y")}'
+
         body_inner = f"""
+        <div style="display:flex;align-items:center;gap:8px;margin-bottom:10px;flex-wrap:wrap;">
+          <a href="/my-schedule?view=list&start={_prev_start}" class="btn btn-sm">◀</a>
+          <strong>{_range_label}</strong>
+          <a href="/my-schedule?view=list&start={_next_start}" class="btn btn-sm">▶</a>
+          <a href="/my-schedule?view=list&start={_this_start}" class="btn btn-sm">Heute</a>
+        </div>
         <table style="width:100%;border-collapse:collapse;font-size:13px;">
           <tbody>{rows_html}</tbody>
         </table>

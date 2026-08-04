@@ -37,7 +37,7 @@ from blueprints.dev import dev_bp
 from blueprints.my_schedule import my_schedule_bp
 
 
-APP_VERSION = "v3.0.20.dev3"
+APP_VERSION = "v3.0.20.dev5"
 
 IS_DEV = os.environ.get("ZEITERFASSUNG_DEV_MODE") == "1"
 if IS_DEV:
