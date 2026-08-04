@@ -7701,7 +7701,7 @@ def _render_override_respond(pending, u) -> str:
 @admin_bp.route("/admin/staffing", methods=["GET", "POST"])
 @staffing_assign_required
 def admin_staffing():
-    from app import bootstrap, add_flash, _feature_enabled
+    from app import bootstrap, add_flash, _feature_enabled, _can_assign_staffing_for_plan
     bootstrap()
     if not _feature_enabled("staffing"):
         abort(404)
@@ -7710,6 +7710,21 @@ def admin_staffing():
 
     if request.method == "POST":
         action = request.form.get("action")
+
+        # team_admin darf hier ausschließlich Zuweisungen (Sondereinsatz/manuelle
+        # Zuordnung) für Pläne des eigenen Teams vornehmen — Plan-/Slot-Verwaltung
+        # (anlegen, bearbeiten, löschen) bleibt sysadmin/timemanager vorbehalten.
+        if u.get("admin_role") == "team_admin":
+            if action != "save_assignments":
+                db.close()
+                abort(403)
+            _sid_check = int(request.form.get("slot_id", 0) or 0)
+            _plan_row = db.execute(
+                "SELECT plan_id FROM staffing_slots WHERE id=?", (_sid_check,)
+            ).fetchone()
+            if not _plan_row or not _can_assign_staffing_for_plan(u, _plan_row["plan_id"]):
+                db.close()
+                abort(403)
 
         if action == "create_plan":
             name          = request.form.get("name", "").strip()

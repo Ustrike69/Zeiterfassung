@@ -169,7 +169,7 @@ def staffing_day_accept():
 @staffing_assign_required
 def staffing_override_create():
     from flask import abort
-    from app import bootstrap, add_flash, _feature_enabled, _get_base_url, _send_mail_simple
+    from app import bootstrap, add_flash, _feature_enabled, _get_base_url, _send_mail_simple, _can_assign_staffing_for_plan
     bootstrap()
     if not _feature_enabled("staffing"):
         abort(404)
@@ -181,6 +181,9 @@ def staffing_override_create():
     require = 1 if request.form.get("require_confirm") else 0
     note    = request.form.get("note", "").strip()
     u = current_user()
+
+    if not _can_assign_staffing_for_plan(u, plan_id):
+        abort(403)
 
     if not (plan_id and slot_id and user_id and dates):
         add_flash(t("flash.error.missing_fields"), "error")

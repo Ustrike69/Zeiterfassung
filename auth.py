@@ -461,16 +461,16 @@ timemanager_required = admin_required
 
 
 def staffing_assign_required(view):
-    """Nur sysadmin und timemanager dürfen Mitarbeiter im
-    Besetzungsplan zuweisen (Sondereinsatz, manuelle Zuordnung) —
-    bewusst enger als timemanager_required, das auch hr/team_admin
-    einschließt."""
+    """sysadmin/timemanager: uneingeschränkt. team_admin: nur für
+    Pläne des eigenen Teams (team_restriction) — Prüfung erfolgt
+    zusätzlich innerhalb der jeweiligen Route, da hier der Ziel-Plan
+    noch nicht bekannt ist."""
     @functools.wraps(view)
     def wrapped(*args, **kwargs):
         u = current_user()
         if not u:
             return redirect(url_for("auth_routes.login", next=request.path))
-        if u.get("admin_role") not in ("sysadmin", "timemanager"):
+        if u.get("admin_role") not in ("sysadmin", "timemanager", "team_admin"):
             abort(403)
         return view(*args, **kwargs)
     return wrapped

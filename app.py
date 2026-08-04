@@ -36,7 +36,7 @@ from blueprints.calendar import calendar_routes_bp
 from blueprints.dev import dev_bp
 
 
-APP_VERSION = "v3.0.19.dev19"
+APP_VERSION = "v3.0.19.dev20"
 
 IS_DEV = os.environ.get("ZEITERFASSUNG_DEV_MODE") == "1"
 if IS_DEV:
@@ -196,6 +196,37 @@ def _get_visible_user_ids(u: dict):
     ).fetchall()
     db.close()
     return [r["user_id"] for r in users]
+
+
+def _team_admin_allowed_team_ids(u: dict) -> set:
+    """Team-IDs, für die u (team_admin) Besetzungsplan-Zuweisungen vornehmen darf."""
+    restriction = u.get("team_restriction")
+    if restriction:
+        return {int(x) for x in restriction.split(",") if x.strip().isdigit()}
+    db = connect()
+    try:
+        rows = db.execute("SELECT team_id FROM user_teams WHERE user_id=?", (u["id"],)).fetchall()
+    finally:
+        db.close()
+    return {r["team_id"] for r in rows}
+
+
+def _can_assign_staffing_for_plan(u: dict, plan_id: int) -> bool:
+    """True wenn u Sondereinsatz/Zuweisungen für plan_id vornehmen darf.
+    sysadmin/timemanager: immer. team_admin: nur für Pläne des eigenen Teams."""
+    role = u.get("admin_role")
+    if role in ("sysadmin", "timemanager"):
+        return True
+    if role != "team_admin" or not plan_id:
+        return False
+    db = connect()
+    try:
+        row = db.execute("SELECT team_id FROM staffing_plans WHERE id=?", (plan_id,)).fetchone()
+    finally:
+        db.close()
+    if not row:
+        return False
+    return row["team_id"] in _team_admin_allowed_team_ids(u)
 
 
 def _user_has_team_plan(user_id: int) -> bool:
@@ -8318,7 +8349,7 @@ def _render_staffing_day(iso_date, d, plan, plan_id, slot_data,
             for a in sd["absent"]
         ) if sd["absent"] else ""
 
-        _can_assign = u.get("admin_role") in ("sysadmin", "timemanager")
+        _can_assign = _can_assign_staffing_for_plan(u, plan_id)
         override_form = ""
         if status != "ok" and _can_assign:
             present_uids = {_row_uid(a) for a in sd["present"]}
