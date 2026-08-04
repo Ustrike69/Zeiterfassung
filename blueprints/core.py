@@ -892,7 +892,7 @@ def _calc_retirement(user_id: int):
 @core_bp.get("/")
 @login_required
 def index():
-    from app import bootstrap, flash_html, layout, APP_VERSION, _calc_balance_end_at, _fmt_minutes_signed, _vacation_calc, _get_missing_entry_days, _get_contouring_info, _get_uncontoured_days, _get_max_contoured_day, _get_contoured_days, _absence_summary_for_period, _get_tracking_start, _calc_retirement, _fmt_date_de, FORM_ASSETS_JS, _feature_enabled
+    from app import bootstrap, flash_html, layout, APP_VERSION, _calc_balance_end_at, _fmt_minutes_signed, _vacation_calc, _get_missing_entry_days, _get_contouring_info, _get_uncontoured_days, _get_max_contoured_day, _get_contoured_days, _absence_summary_for_period, _get_tracking_start, _calc_retirement, _fmt_date_de, FORM_ASSETS_JS, _feature_enabled, _user_has_team_plan
     import datetime
     bootstrap()
     u = current_user()
@@ -1051,6 +1051,15 @@ def index():
     else:
         _ret_widget = ""
 
+    _staffing_dash_btn = ""
+    if _user_has_team_plan(u["id"]):
+        _staffing_dash_btn = f'''
+        <a class="btn btn-lg" href="/staffing"
+           style="flex:1;text-align:center;min-width:140px;">
+          📅 {t("nav.staffing")}
+        </a>
+        '''
+
     body = f'''
     {flash_html()}
 <style>
@@ -1074,6 +1083,11 @@ def index():
       <a class="btn btn-lg" href="/calendar"
          style="flex:1;text-align:center;min-width:140px;">
         {t("dashboard.calendar")}
+      </a>
+      {_staffing_dash_btn}
+      <a class="btn btn-lg" href="/my-schedule"
+         style="flex:1;text-align:center;min-width:140px;">
+        🗓️ {t("nav.my_schedule")}
       </a>
     </div>
 

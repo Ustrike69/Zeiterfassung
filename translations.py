@@ -1045,6 +1045,10 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
 
         # ── Staffing ──────────────────────────────────────────────
         "nav.staffing":                 "Besetzung",
+        "nav.my_schedule":              "Mein Stundenplan",
+        "myschedule.holiday":           "Feiertag",
+        "myschedule.vocational":        "Berufsschule",
+        "myschedule.free":              "Frei",
         "admin.staffing":               "Besetzungsplanung",
         "staffing.plan":                "Besetzungsplan",
         "staffing.plan_name":           "Plan-Name",
@@ -2318,6 +2322,10 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
 
         # ── Staffing ──────────────────────────────────────────────
         "nav.staffing":                 "Staffing",
+        "nav.my_schedule":              "My Schedule",
+        "myschedule.holiday":           "Holiday",
+        "myschedule.vocational":        "Vocational School",
+        "myschedule.free":              "Off",
         "admin.staffing":               "Staffing",
         "staffing.plan":                "Staffing Plan",
         "staffing.plan_name":           "Plan Name",

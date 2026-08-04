@@ -34,9 +34,10 @@ from blueprints.balance import balance_bp
 from blueprints.approvals import approvals_bp
 from blueprints.calendar import calendar_routes_bp
 from blueprints.dev import dev_bp
+from blueprints.my_schedule import my_schedule_bp
 
 
-APP_VERSION = "v3.0.20.dev2"
+APP_VERSION = "v3.0.20.dev3"
 
 IS_DEV = os.environ.get("ZEITERFASSUNG_DEV_MODE") == "1"
 if IS_DEV:
@@ -65,6 +66,7 @@ app.register_blueprint(balance_bp)
 app.register_blueprint(approvals_bp)
 app.register_blueprint(calendar_routes_bp)
 app.register_blueprint(dev_bp)
+app.register_blueprint(my_schedule_bp)
 
 
 @app.errorhandler(404)
@@ -297,46 +299,60 @@ def _slot_applies_on_date(slot, iso_date: str,
     return False
 
 
+_WD_DE = ["Montag", "Dienstag", "Mittwoch", "Donnerstag", "Freitag", "Samstag", "Sonntag"]
+
+
+def _get_day_blocks(user_id: int, iso_date: str) -> list:
+    """Liste der Zeitblöcke (time_from, time_to) für user_id an iso_date —
+    berücksichtigt aktives Zeitschema + nth-week Sondertermine
+    (schedule_exceptions). Leere Liste wenn kein Zeitplan oder
+    Wochentag ohne Blöcke (z.B. Wochenende)."""
+    d = datetime.date.fromisoformat(iso_date)
+    wd = d.weekday()
+    db = connect()
+    try:
+        sched = db.execute(
+            "SELECT id FROM user_schedules WHERE user_id=? AND valid_from <= ? "
+            "ORDER BY valid_from DESC LIMIT 1",
+            (user_id, iso_date)
+        ).fetchone()
+        if not sched:
+            return []
+        sched_id = sched["id"]
+        week_num = (d.day - 1) // 7 + 1
+
+        blocks = None
+        try:
+            exceptions = db.execute(
+                "SELECT nth_weeks, time_from, time_to FROM schedule_exceptions "
+                "WHERE schedule_id=? AND weekday=?",
+                (sched_id, wd)
+            ).fetchall()
+        except Exception:
+            exceptions = []
+        for exc in exceptions:
+            weeks = [int(w) for w in exc["nth_weeks"].split(",") if w.strip()]
+            if week_num in weeks:
+                blocks = [{"time_from": exc["time_from"], "time_to": exc["time_to"]}]
+                break
+
+        if blocks is None:
+            rows = db.execute(
+                "SELECT time_from, time_to FROM schedule_daily_blocks "
+                "WHERE schedule_id=? AND weekday=? ORDER BY sort_order",
+                (sched_id, wd)
+            ).fetchall()
+            blocks = [{"time_from": r["time_from"], "time_to": r["time_to"]} for r in rows]
+        return blocks
+    finally:
+        db.close()
+
+
 def _user_works_in_slot(user_id: int, iso_date: str, time_from: str, time_to: str) -> bool:
     """True wenn der User laut Zeitschema im Slot-Zeitfenster arbeitet (Überlappung).
     Berücksichtigt nth-week schedule_exceptions (Sondertermine), die die normalen
     Zeitblöcke für den jeweiligen Wochentag überschreiben — siehe _expected_minutes_for_day."""
-    d = datetime.date.fromisoformat(iso_date)
-    wd = d.weekday()
-    _db = connect()
-    sched = _db.execute(
-        "SELECT id FROM user_schedules WHERE user_id=? AND valid_from <= ? "
-        "ORDER BY valid_from DESC LIMIT 1",
-        (user_id, iso_date)
-    ).fetchone()
-    if not sched:
-        _db.close()
-        return False
-    sched_id = sched["id"]
-
-    blocks = None
-    week_num = (d.day - 1) // 7 + 1
-    try:
-        exceptions = _db.execute(
-            "SELECT nth_weeks, time_from, time_to FROM schedule_exceptions "
-            "WHERE schedule_id=? AND weekday=?",
-            (sched_id, wd)
-        ).fetchall()
-    except Exception:
-        exceptions = []
-    for exc in exceptions:
-        weeks = [int(w) for w in exc["nth_weeks"].split(",") if w.strip()]
-        if week_num in weeks:
-            blocks = [{"time_from": exc["time_from"], "time_to": exc["time_to"]}]
-            break
-
-    if blocks is None:
-        blocks = _db.execute(
-            "SELECT time_from, time_to FROM schedule_daily_blocks "
-            "WHERE schedule_id=? AND weekday=? ORDER BY sort_order",
-            (sched_id, wd)
-        ).fetchall()
-    _db.close()
+    blocks = _get_day_blocks(user_id, iso_date)
     if not blocks:
         return False
     try:
