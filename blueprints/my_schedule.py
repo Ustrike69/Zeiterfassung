@@ -97,7 +97,7 @@ def my_schedule_view():
             cells += (
                 f'<td style="padding:6px 4px;vertical-align:top;border:1px solid var(--bd);{_bg}">'
                 f'<div style="font-weight:600;font-size:12px;">{day_num}</div>'
-                f'<div style="font-size:10px;color:var(--mu);margin-top:2px;">{_icon}{_html.escape(text)}</div>'
+                f'<div style="font-size:10px;color:var(--mu);margin-top:2px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;" title="{_html.escape(text)}">{_icon}{_html.escape(text)}</div>'
                 f'</td>'
             )
             if (first_wd + day_num) % 7 == 0:
@@ -109,7 +109,8 @@ def my_schedule_view():
           <strong>{t(f'month.{month}')} {year}</strong>
           <a href="/my-schedule?view=calendar&y={next_month.year}&m={next_month.month}" class="btn btn-sm">▶</a>
         </div>
-        <table style="width:100%;border-collapse:collapse;font-size:12px;">
+        <table style="width:100%;border-collapse:collapse;font-size:12px;table-layout:fixed;">
+          <colgroup>{"".join('<col style="width:14.2857%;">' for _ in range(7))}</colgroup>
           <thead><tr>{"".join(f"<th style='padding:4px;border:1px solid var(--bd);'>{d}</th>" for d in ["Mo","Di","Mi","Do","Fr","Sa","So"])}</tr></thead>
           <tbody><tr>{cells}</tr></tbody>
         </table>
