@@ -7236,12 +7236,16 @@ def _render_staffing_week(data: dict, plan_id: int) -> str:
                 if day_data.get("lead_missing") else ""
             )
             _lead_row = (
-                f'<div style="display:flex;flex-wrap:wrap;gap:3px;">'
+                f'<div style="display:flex;align-items:center;gap:4px;flex-wrap:wrap;margin-top:3px;">'
+                f'<span style="font-size:9px;font-weight:700;text-transform:uppercase;'
+                f'letter-spacing:.03em;color:#eab308;">👑</span>'
                 f'{lead_html}{lead_absent_html}</div>'
                 if (lead_html or lead_absent_html) else ""
             )
             _staff_row = (
-                f'<div style="display:flex;flex-wrap:wrap;gap:3px;margin-top:2px;">'
+                f'<div style="display:flex;align-items:center;gap:4px;flex-wrap:wrap;margin-top:2px;">'
+                f'<span style="font-size:9px;font-weight:700;text-transform:uppercase;'
+                f'letter-spacing:.03em;color:var(--mu);">👤</span>'
                 f'{staff_html}{staff_absent_html}</div>'
                 if (staff_html or staff_absent_html) else ""
             )
