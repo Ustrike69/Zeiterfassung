@@ -36,7 +36,7 @@ from blueprints.calendar import calendar_routes_bp
 from blueprints.dev import dev_bp
 
 
-APP_VERSION = "v3.0.19.dev4"
+APP_VERSION = "v3.0.19.dev5"
 
 IS_DEV = os.environ.get("ZEITERFASSUNG_DEV_MODE") == "1"
 if IS_DEV:
@@ -8204,9 +8204,13 @@ def _render_staffing_day(iso_date, d, plan, plan_id, slot_data,
         override_form = ""
         if status != "ok":
             present_uids = {_row_uid(a) for a in sd["present"]}
+            _slot_tf, _slot_tt = slot["time_from"], slot["time_to"]
             avail_users = [
                 u2 for u2 in team_users
-                if u2["id"] not in absent_ids and u2["id"] not in present_uids
+                if u2["id"] not in absent_ids
+                and u2["id"] not in present_uids
+                and (not (_slot_tf and _slot_tt)
+                     or _user_works_in_slot(u2["id"], iso_date, _slot_tf, _slot_tt))
             ]
             user_opts = "".join(
                 '<option value="' + str(u2["id"]) + '">'

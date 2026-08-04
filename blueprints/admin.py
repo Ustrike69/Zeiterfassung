@@ -7416,7 +7416,7 @@ def _render_staffing_view(plans, plan_id, view, data, u) -> str:
 def _render_staffing_day(iso_date, d, plan, plan_id, slot_data,
                           team_users, absent_ids, absences,
                           overrides, accepted, u) -> str:
-    from app import _staffing_user_color
+    from app import _staffing_user_color, _user_works_in_slot
     _WD_NAMES = [t("wd.mon"), t("wd.tue"), t("wd.wed"), t("wd.thu"),
                  t("wd.fri"), t("wd.sat"), t("wd.sun")]
     prev_d   = (d - datetime.timedelta(days=1)).isoformat()
@@ -7525,9 +7525,13 @@ def _render_staffing_day(iso_date, d, plan, plan_id, slot_data,
         override_form = ""
         if status != "ok":
             present_uids = {_row_uid(a) for a in sd["present"]}
+            _slot_tf, _slot_tt = slot["time_from"], slot["time_to"]
             avail_users = [
                 u2 for u2 in team_users
-                if u2["id"] not in absent_ids and u2["id"] not in present_uids
+                if u2["id"] not in absent_ids
+                and u2["id"] not in present_uids
+                and (not (_slot_tf and _slot_tt)
+                     or _user_works_in_slot(u2["id"], iso_date, _slot_tf, _slot_tt))
             ]
             user_opts = "".join(
                 '<option value="' + str(u2["id"]) + '">'
