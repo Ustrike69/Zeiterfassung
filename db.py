@@ -540,18 +540,29 @@ def init_db():
     db.execute("CREATE INDEX IF NOT EXISTS idx_absence_approvals_absence ON absence_approvals(absence_id)")
     db.execute("CREATE INDEX IF NOT EXISTS idx_absence_approvals_approver ON absence_approvals(approver_id, status)")
 
-    # v3.0.19 – Genehmiger-Vertretung bei eigener Abwesenheit
+    # v3.0.19 – Genehmiger-Vertretung bei eigener Abwesenheit (dauerhaft benannt,
+    # Berechtigung wird live anhand der heutigen Abwesenheit des Genehmigers ermittelt)
     db.execute("""CREATE TABLE IF NOT EXISTS approver_substitutes (
         id INTEGER PRIMARY KEY AUTOINCREMENT,
         original_approver_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
         substitute_user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
-        date_from TEXT NOT NULL,
-        date_to TEXT NOT NULL,
-        substitute_was_approver INTEGER NOT NULL DEFAULT 0,
         active INTEGER NOT NULL DEFAULT 1,
-        created_at TEXT DEFAULT (datetime('now'))
+        created_at TEXT DEFAULT (datetime('now')),
+        UNIQUE(original_approver_id)
     )""")
-    db.execute("CREATE INDEX IF NOT EXISTS idx_approver_sub_dates ON approver_substitutes(date_from, date_to, active)")
+    # Migration: alte dev10-Tabelle mit date_from/date_to enthielt noch keine
+    # Produktivdaten — bei Bedarf hart auf das neue Schema zurücksetzen.
+    _apsub_cols = [r[1] for r in db.execute("PRAGMA table_info(approver_substitutes)").fetchall()]
+    if "date_from" in _apsub_cols:
+        db.execute("DROP TABLE approver_substitutes")
+        db.execute("""CREATE TABLE approver_substitutes (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            original_approver_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+            substitute_user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+            active INTEGER NOT NULL DEFAULT 1,
+            created_at TEXT DEFAULT (datetime('now')),
+            UNIQUE(original_approver_id)
+        )""")
 
     # v3.0.0 – Teams
     db.execute("""CREATE TABLE IF NOT EXISTS teams (

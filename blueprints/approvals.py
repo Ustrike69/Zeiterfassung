@@ -11,16 +11,18 @@ approvals_bp = Blueprint("approvals", __name__)
 @approvals_bp.get("/approvals")
 @login_required
 def approvals_view():
-    from app import bootstrap, flash_html, layout, APP_VERSION, _fmt_iso_short
+    from app import bootstrap, flash_html, layout, APP_VERSION, _fmt_iso_short, _effective_approver_ids
     import datetime, html as _html
     bootstrap()
     u = current_user()
-    if not u.get("is_approver"):
+    _approver_ids = _effective_approver_ids(u)
+    if not _approver_ids:
         abort(403)
 
     db = connect()
     try:
-        pending = db.execute("""
+        _ph = ",".join("?" * len(_approver_ids))
+        pending = db.execute(f"""
             SELECT aa.id AS approval_id, aa.status, aa.created_at,
                    a.id AS absence_id, a.date_from, a.date_to, a.is_half_day,
                    at.name AS typ, at.color AS typ_color,
@@ -29,11 +31,11 @@ def approvals_view():
             JOIN absences a ON a.id = aa.absence_id
             JOIN absence_types at ON at.id = a.type_id
             JOIN users usr ON usr.id = a.user_id
-            WHERE aa.approver_id = ? AND aa.status = 'pending'
+            WHERE aa.approver_id IN ({_ph}) AND aa.status = 'pending'
             ORDER BY aa.created_at DESC
-        """, (u["id"],)).fetchall()
+        """, tuple(_approver_ids)).fetchall()
 
-        history = db.execute("""
+        history = db.execute(f"""
             SELECT aa.id AS approval_id, aa.status, aa.comment,
                    aa.updated_at, a.date_from, a.date_to, a.is_half_day,
                    at.name AS typ, at.color AS typ_color,
@@ -42,10 +44,10 @@ def approvals_view():
             JOIN absences a ON a.id = aa.absence_id
             JOIN absence_types at ON at.id = a.type_id
             JOIN users usr ON usr.id = a.user_id
-            WHERE aa.approver_id = ? AND aa.status != 'pending'
+            WHERE aa.approver_id IN ({_ph}) AND aa.status != 'pending'
             ORDER BY aa.updated_at DESC
             LIMIT 50
-        """, (u["id"],)).fetchall()
+        """, tuple(_approver_ids)).fetchall()
     finally:
         db.close()
 
@@ -157,20 +159,22 @@ def approvals_view():
 @approvals_bp.post("/approvals/<int:approval_id>/approve")
 @login_required
 def approvals_approve(approval_id: int):
-    from app import bootstrap, add_flash, _notify_absence_decision
+    from app import bootstrap, add_flash, _notify_absence_decision, _effective_approver_ids
     bootstrap()
     u = current_user()
-    if not u.get("is_approver"):
+    _approver_ids = _effective_approver_ids(u)
+    if not _approver_ids:
         abort(403)
     db = connect()
     try:
+        _ph = ",".join("?" * len(_approver_ids))
         aa = db.execute(
             "SELECT aa.id, a.user_id, a.date_from, a.date_to, at.name AS type_name "
             "FROM absence_approvals aa "
             "JOIN absences a ON a.id = aa.absence_id "
             "JOIN absence_types at ON at.id = a.type_id "
-            "WHERE aa.id=? AND aa.approver_id=? AND aa.status='pending'",
-            (approval_id, u["id"]),
+            f"WHERE aa.id=? AND aa.approver_id IN ({_ph}) AND aa.status='pending'",
+            (approval_id, *_approver_ids),
         ).fetchone()
         if not aa:
             abort(404)
@@ -199,10 +203,11 @@ def approvals_approve(approval_id: int):
 @approvals_bp.post("/approvals/<int:approval_id>/reject")
 @login_required
 def approvals_reject(approval_id: int):
-    from app import bootstrap, add_flash, _notify_absence_decision
+    from app import bootstrap, add_flash, _notify_absence_decision, _effective_approver_ids
     bootstrap()
     u = current_user()
-    if not u.get("is_approver"):
+    _approver_ids = _effective_approver_ids(u)
+    if not _approver_ids:
         abort(403)
     comment = (request.form.get("comment") or "").strip()
     if not comment:
@@ -210,13 +215,14 @@ def approvals_reject(approval_id: int):
         return redirect(url_for("approvals.approvals_view"))
     db = connect()
     try:
+        _ph = ",".join("?" * len(_approver_ids))
         aa = db.execute(
             "SELECT aa.id, a.user_id, a.date_from, a.date_to, at.name AS type_name "
             "FROM absence_approvals aa "
             "JOIN absences a ON a.id = aa.absence_id "
             "JOIN absence_types at ON at.id = a.type_id "
-            "WHERE aa.id=? AND aa.approver_id=? AND aa.status='pending'",
-            (approval_id, u["id"]),
+            f"WHERE aa.id=? AND aa.approver_id IN ({_ph}) AND aa.status='pending'",
+            (approval_id, *_approver_ids),
         ).fetchone()
         if not aa:
             abort(404)

@@ -19,7 +19,12 @@ def layout(title: str, body: str, user=None, app_version: str = "v1.4.5", impers
             items = [("/admin", _t("nav.admin")), ("/settings", _t("nav.settings")), ("/help", _t("nav.help"))]
         else:
             items = [("/", _t("nav.dashboard")), ("/absences", _t("nav.absences")), ("/business_trips", _t("nav.trips")), ("/calendar", _t("nav.calendar")), ("/periods", _t("nav.periods")), ("/settings", _t("nav.settings")), ("/export", _t("nav.export")), ("/help", _t("nav.help"))]
-            if user.get("is_approver"):
+            try:
+                from app import _is_effective_approver as _iea
+                _user_is_approver = _iea(user)
+            except Exception:
+                _user_is_approver = bool(user.get("is_approver"))
+            if _user_is_approver:
                 items.append(("/approvals", _t("nav.approvals")))
             try:
                 from app import _feature_enabled as _fe, _user_has_team_plan as _uhtp
