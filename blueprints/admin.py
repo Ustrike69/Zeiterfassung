@@ -7236,18 +7236,25 @@ def _render_staffing_week(data: dict, plan_id: int) -> str:
                 if day_data.get("lead_missing") else ""
             )
             _lead_row = (
-                f'<div style="display:flex;align-items:center;gap:4px;flex-wrap:wrap;margin-top:3px;">'
+                f'<div style="display:flex;align-items:center;gap:4px;flex-wrap:wrap;'
+                f'margin-top:4px;padding:4px 5px;border-radius:5px;'
+                f'background:color-mix(in srgb,#eab308 10%,transparent);'
+                f'border-left:2px solid #eab308;">'
                 f'<span style="font-size:9px;font-weight:700;text-transform:uppercase;'
-                f'letter-spacing:.03em;color:#eab308;">👑</span>'
-                f'{lead_html}{lead_absent_html}</div>'
-                if (lead_html or lead_absent_html) else ""
+                f'letter-spacing:.03em;color:#eab308;white-space:nowrap;">👑 {_html.escape(lead_label)}</span>'
+                f'{lead_html}</div>'
+                if lead_html else ""
             )
             _staff_row = (
-                f'<div style="display:flex;align-items:center;gap:4px;flex-wrap:wrap;margin-top:2px;">'
+                f'<div style="display:flex;align-items:center;gap:4px;flex-wrap:wrap;'
+                f'margin-top:4px;padding:4px 5px;border-radius:5px;'
+                f'background:color-mix(in srgb,var(--mu) 8%,transparent);'
+                f'border-left:2px solid var(--mu);">'
                 f'<span style="font-size:9px;font-weight:700;text-transform:uppercase;'
-                f'letter-spacing:.03em;color:var(--mu);">👤</span>'
-                f'{staff_html}{staff_absent_html}</div>'
-                if (staff_html or staff_absent_html) else ""
+                f'letter-spacing:.03em;color:var(--mu);white-space:nowrap;">👤 '
+                f'{t("staffing.role_staff")}</span>'
+                f'{staff_html}</div>'
+                if staff_html else ""
             )
             cells += (
                 f"<td style='padding:6px 10px;border-left:3px solid {color};{_r_border}{_hol_bg}cursor:pointer;'"
