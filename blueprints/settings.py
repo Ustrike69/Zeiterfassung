@@ -1498,7 +1498,7 @@ def settings_calendar_reset_token():
 @login_required
 def settings_language_post():
     from flask import session
-    from app import bootstrap, add_flash, _al
+    from app import bootstrap, add_flash
     bootstrap()
     u = current_user()
     from translations import available_languages as _al
