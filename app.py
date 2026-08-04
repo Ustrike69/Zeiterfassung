@@ -36,7 +36,7 @@ from blueprints.calendar import calendar_routes_bp
 from blueprints.dev import dev_bp
 
 
-APP_VERSION = "v3.0.19.dev7"
+APP_VERSION = "v3.0.19.dev8"
 
 IS_DEV = os.environ.get("ZEITERFASSUNG_DEV_MODE") == "1"
 if IS_DEV:
@@ -8204,14 +8204,14 @@ def _render_staffing_day(iso_date, d, plan, plan_id, slot_data,
         override_form = ""
         if status != "ok":
             present_uids = {_row_uid(a) for a in sd["present"]}
-            _slot_tf, _slot_tt = slot["time_from"], slot["time_to"]
             _slot_role_req = slot["slot_role"] or "staff"
+            # Sondereinsatz: bewusst OHNE Zeitplan-Abgleich — der Zweck des Overrides
+            # ist gerade, jemanden außerhalb seines regulären Schemas einzusetzen
+            # (z.B. Lückenfüllung bei Urlaub), nicht nur bereits passend Eingeplante.
             avail_users = [
                 u2 for u2 in team_users
                 if u2["id"] not in absent_ids
                 and u2["id"] not in present_uids
-                and (not (_slot_tf and _slot_tt)
-                     or _user_works_in_slot(u2["id"], iso_date, _slot_tf, _slot_tt))
                 and bool(int(u2["is_lead"] or 0)) == (_slot_role_req == "lead")
             ]
             user_opts = "".join(
