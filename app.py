@@ -36,7 +36,7 @@ from blueprints.calendar import calendar_routes_bp
 from blueprints.dev import dev_bp
 
 
-APP_VERSION = "v3.0.19.dev1"
+APP_VERSION = "v3.0.19.dev2"
 
 IS_DEV = os.environ.get("ZEITERFASSUNG_DEV_MODE") == "1"
 if IS_DEV:
@@ -267,17 +267,44 @@ def _slot_applies_on_date(slot, iso_date: str,
 
 
 def _user_works_in_slot(user_id: int, iso_date: str, time_from: str, time_to: str) -> bool:
-    """True wenn der User laut Zeitschema im Slot-Zeitfenster arbeitet (Überlappung)."""
-    wd = datetime.date.fromisoformat(iso_date).weekday()
+    """True wenn der User laut Zeitschema im Slot-Zeitfenster arbeitet (Überlappung).
+    Berücksichtigt nth-week schedule_exceptions (Sondertermine), die die normalen
+    Zeitblöcke für den jeweiligen Wochentag überschreiben — siehe _expected_minutes_for_day."""
+    d = datetime.date.fromisoformat(iso_date)
+    wd = d.weekday()
     _db = connect()
-    blocks = _db.execute(
-        "SELECT sdb.time_from, sdb.time_to "
-        "FROM schedule_daily_blocks sdb "
-        "JOIN user_schedules us ON us.id = sdb.schedule_id "
-        "WHERE us.user_id=? AND sdb.weekday=? AND us.valid_from <= ? "
-        "ORDER BY us.valid_from DESC",
-        (user_id, wd, iso_date)
-    ).fetchall()
+    sched = _db.execute(
+        "SELECT id FROM user_schedules WHERE user_id=? AND valid_from <= ? "
+        "ORDER BY valid_from DESC LIMIT 1",
+        (user_id, iso_date)
+    ).fetchone()
+    if not sched:
+        _db.close()
+        return False
+    sched_id = sched["id"]
+
+    blocks = None
+    week_num = (d.day - 1) // 7 + 1
+    try:
+        exceptions = _db.execute(
+            "SELECT nth_weeks, time_from, time_to FROM schedule_exceptions "
+            "WHERE schedule_id=? AND weekday=?",
+            (sched_id, wd)
+        ).fetchall()
+    except Exception:
+        exceptions = []
+    for exc in exceptions:
+        weeks = [int(w) for w in exc["nth_weeks"].split(",") if w.strip()]
+        if week_num in weeks:
+            blocks = [{"time_from": exc["time_from"], "time_to": exc["time_to"]}]
+            break
+
+    if blocks is None:
+        blocks = _db.execute(
+            "SELECT time_from, time_to FROM schedule_daily_blocks "
+            "WHERE schedule_id=? AND weekday=? ORDER BY sort_order",
+            (sched_id, wd)
+        ).fetchall()
     _db.close()
     if not blocks:
         return False
