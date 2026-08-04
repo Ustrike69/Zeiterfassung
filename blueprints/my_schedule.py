@@ -11,16 +11,34 @@ my_schedule_bp = Blueprint("my_schedule", __name__)
 
 def _day_schedule_summary(user_id: int, iso_date: str) -> dict:
     """Liefert für einen Tag: Arbeitszeiten, Berufsschule-Info, Feiertag,
-    Abwesenheit — als kompaktes dict für Liste/Kalender."""
+    Abwesenheit, Sondereinsätze — als kompaktes dict für Liste/Kalender."""
     from app import (_get_day_blocks, _get_vocational_school_entry,
                       _is_holiday, _is_school_holiday)
-    result = {"blocks": [], "vocational": None, "holiday": False, "absence": None}
+    result = {"blocks": [], "vocational": None, "holiday": False,
+              "absence": None, "overrides": []}
+
+    db = connect()
+    try:
+        _ov_rows = db.execute(
+            "SELECT ss.label, ss.time_from AS slot_tf, ss.time_to AS slot_tt "
+            "FROM staffing_overrides so "
+            "JOIN staffing_slots ss ON ss.id = so.slot_id "
+            "WHERE so.user_id=? AND so.iso_date=? AND so.status IN ('assigned','confirmed')",
+            (user_id, iso_date)
+        ).fetchall()
+    except Exception:
+        _ov_rows = []
+    for o in _ov_rows:
+        result["overrides"].append({
+            "label": o["label"],
+            "time_from": o["slot_tf"], "time_to": o["slot_tt"],
+        })
 
     if _is_holiday(iso_date, user_id):
         result["holiday"] = True
+        db.close()
         return result
 
-    db = connect()
     try:
         ab = db.execute(
             "SELECT a.date_from, at.name FROM absences a "
@@ -30,6 +48,7 @@ def _day_schedule_summary(user_id: int, iso_date: str) -> dict:
         ).fetchone()
         if ab:
             result["absence"] = ab["name"]
+            db.close()
             return result
     finally:
         db.close()
@@ -50,17 +69,28 @@ def _day_schedule_summary(user_id: int, iso_date: str) -> dict:
 def _fmt_day_text(summary: dict) -> str:
     """Formatiert einen Tages-Summary als kurzen Text, z.B.
     '8:00–13:00 und 15:00–18:00' oder 'Berufsschule' oder 'Urlaub'."""
+    _ov_txt = ""
+    if summary.get("overrides"):
+        _ov_parts = ", ".join(
+            f'{o["label"]} {o["time_from"][:5]}–{o["time_to"][:5]}'
+            for o in summary["overrides"]
+        )
+        _ov_txt = f' ⭐ {_ov_parts}'
+
     if summary["holiday"]:
-        return t("myschedule.holiday")
+        return t("myschedule.holiday") + _ov_txt
     if summary["absence"]:
-        return summary["absence"]
+        return summary["absence"] + _ov_txt
     if summary["vocational"] and not summary["blocks"]:
-        return t("myschedule.vocational")
+        return t("myschedule.vocational") + _ov_txt
     if summary["vocational"] and summary["blocks"]:
         parts = " + ".join(f'{b["time_from"][:5]}–{b["time_to"][:5]}' for b in summary["blocks"])
-        return f'{t("myschedule.vocational")} ({parts})'
+        return f'{t("myschedule.vocational")} ({parts}){_ov_txt}'
     if summary["blocks"]:
-        return " und ".join(f'{b["time_from"][:5]}–{b["time_to"][:5]}' for b in summary["blocks"])
+        base = " und ".join(f'{b["time_from"][:5]}–{b["time_to"][:5]}' for b in summary["blocks"])
+        return base + _ov_txt
+    if summary.get("overrides"):
+        return _ov_txt.strip()
     return t("myschedule.free")
 
 
@@ -93,7 +123,7 @@ def my_schedule_view():
             text = _fmt_day_text(summary)
             _is_today = d == today
             _bg = "background:color-mix(in srgb,var(--ac) 12%,transparent);" if _is_today else ""
-            _icon = "🎓 " if summary.get("vocational") else ("🏖 " if summary["holiday"] else ("🚫 " if summary["absence"] else ""))
+            _icon = "🎓 " if summary.get("vocational") else ("🏖 " if summary["holiday"] else ("🚫 " if summary["absence"] else ("⭐ " if summary.get("overrides") else "")))
             cells += (
                 f'<td style="padding:6px 4px;vertical-align:top;border:1px solid var(--bd);{_bg}">'
                 f'<div style="font-weight:600;font-size:12px;">{day_num}</div>'
@@ -132,7 +162,7 @@ def my_schedule_view():
             wd_name = _WD_DE[d.weekday()]
             _is_today = d == today
             _row_bg = "background:color-mix(in srgb,var(--ac) 8%,transparent);" if _is_today else ""
-            _icon = "🎓 " if summary.get("vocational") else ("🏖 " if summary["holiday"] else ("🚫 " if summary["absence"] else ""))
+            _icon = "🎓 " if summary.get("vocational") else ("🏖 " if summary["holiday"] else ("🚫 " if summary["absence"] else ("⭐ " if summary.get("overrides") else "")))
             rows_html += (
                 f'<tr style="{_row_bg}">'
                 f'<td style="padding:5px 8px;white-space:nowrap;">{wd_name}, {d.strftime("%d.%m.")}</td>'
