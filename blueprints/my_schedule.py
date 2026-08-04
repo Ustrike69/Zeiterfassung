@@ -123,7 +123,7 @@ def my_schedule_view():
             text = _fmt_day_text(summary)
             _is_today = d == today
             _bg = "background:color-mix(in srgb,var(--ac) 12%,transparent);" if _is_today else ""
-            _icon = "🎓 " if summary.get("vocational") else ("🏖 " if summary["holiday"] else ("🚫 " if summary["absence"] else ("⭐ " if summary.get("overrides") else "")))
+            _icon = "🎓 " if summary.get("vocational") else ("🏖 " if summary["holiday"] else ("🚫 " if summary["absence"] else ""))
             cells += (
                 f'<td style="padding:6px 4px;vertical-align:top;border:1px solid var(--bd);{_bg}">'
                 f'<div style="font-weight:600;font-size:12px;">{day_num}</div>'
@@ -162,7 +162,7 @@ def my_schedule_view():
             wd_name = _WD_DE[d.weekday()]
             _is_today = d == today
             _row_bg = "background:color-mix(in srgb,var(--ac) 8%,transparent);" if _is_today else ""
-            _icon = "🎓 " if summary.get("vocational") else ("🏖 " if summary["holiday"] else ("🚫 " if summary["absence"] else ("⭐ " if summary.get("overrides") else "")))
+            _icon = "🎓 " if summary.get("vocational") else ("🏖 " if summary["holiday"] else ("🚫 " if summary["absence"] else ""))
             rows_html += (
                 f'<tr style="{_row_bg}">'
                 f'<td style="padding:5px 8px;white-space:nowrap;">{wd_name}, {d.strftime("%d.%m.")}</td>'
