@@ -954,7 +954,7 @@ def admin_users_new_post():
 @admin_bp.get("/admin/users/<int:user_id>/edit")
 @admin_required
 def admin_users_edit(user_id: int):
-    from app import bootstrap, flash_html, layout, FORM_ASSETS_JS, _date_input, _fmt_date_de, _fmt_minutes, _region_picker, _sched_form_html, _normalize_schedule, _get_user_schedules_all, _get_user_schedule_for_day, _vacation_calc, _STANDARD_TYPE_NAMES, APP_VERSION, _get_user_allowed_schedule_modes, _school_year_options
+    from app import bootstrap, flash_html, layout, FORM_ASSETS_JS, _date_input, _fmt_date_de, _fmt_minutes, _region_picker, _sched_form_html, _normalize_schedule, _get_user_schedules_all, _get_user_schedule_for_day, _vacation_calc, _STANDARD_TYPE_NAMES, APP_VERSION, _get_user_allowed_schedule_modes, _school_year_options, _dates_to_school_year_label
     bootstrap()
     u = current_user()
     db = connect()
@@ -1334,6 +1334,7 @@ def admin_users_edit(user_id: int):
         f"border-radius:6px;margin-bottom:6px;display:flex;justify-content:space-between;align-items:center;'>"
         f"<span>{'Wöchentlich: ' + ['Mo','Di','Mi','Do','Fr','Sa','So'][int(e['weekday'])] if e['schedule_type']=='weekly' else 'Block: '+str(e['date_from'])+'–'+str(e['date_to'])}"
         f"{(' | Halbtag Arbeit: '+str(e['work_time_from'])[:5]+'–'+str(e['work_time_to'])[:5]) if e['work_time_from'] else ''}"
+        f"{(' | ' + _dates_to_school_year_label(e['valid_from'], e['valid_to'])) if (e['valid_from'] or e['valid_to']) else ''}"
         f"{(' | '+e['note']) if e['note'] else ''}</span>"
         f"<form method='post' action='/admin/users/{user_id}/vocational/delete' style='display:inline;' onsubmit=\"return confirm('{t('confirm.delete_vocational')}');\">"
         f"<input type='hidden' name='entry_id' value='{e['id']}'>"
