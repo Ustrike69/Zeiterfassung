@@ -7542,14 +7542,21 @@ def _render_staffing_day(iso_date, d, plan, plan_id, slot_data,
         if status != "ok":
             present_uids = {_row_uid(a) for a in sd["present"]}
             _slot_role_req = slot["slot_role"] or "staff"
+            _slot_min_lead = int(slot["min_lead"] or 0)
             # Sondereinsatz: bewusst OHNE Zeitplan-Abgleich — der Zweck des Overrides
             # ist gerade, jemanden außerhalb seines regulären Schemas einzusetzen
             # (z.B. Lückenfüllung bei Urlaub), nicht nur bereits passend Eingeplante.
+            # Leiter bleiben zusätzlich zur Rollen-Filterung immer wählbar, wenn der
+            # Slot eine Mindest-Leiter-Besetzung (min_lead>0) verlangt — sonst könnte
+            # eine fehlende Leiter-Abdeckung auf einem staff-Slot nie behoben werden.
             avail_users = [
                 u2 for u2 in team_users
                 if u2["id"] not in absent_ids
                 and u2["id"] not in present_uids
-                and bool(int(u2["is_lead"] or 0)) == (_slot_role_req == "lead")
+                and (
+                    bool(int(u2["is_lead"] or 0)) == (_slot_role_req == "lead")
+                    or (bool(int(u2["is_lead"] or 0)) and _slot_min_lead > 0)
+                )
             ]
             user_opts = "".join(
                 '<option value="' + str(u2["id"]) + '">'
