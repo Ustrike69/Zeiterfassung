@@ -3,7 +3,7 @@ Blueprint: Besetzungsplanung.
 """
 from flask import Blueprint, request, redirect, url_for, jsonify, current_app
 from db import connect
-from auth import login_required, admin_required, current_user, timemanager_required
+from auth import login_required, admin_required, current_user, timemanager_required, staffing_assign_required
 from translations import t
 
 staffing_bp = Blueprint("staffing", __name__)
@@ -166,7 +166,7 @@ def staffing_day_accept():
 
 
 @staffing_bp.post("/staffing/day/override")
-@timemanager_required
+@staffing_assign_required
 def staffing_override_create():
     from flask import abort
     from app import bootstrap, add_flash, _feature_enabled, _get_base_url, _send_mail_simple

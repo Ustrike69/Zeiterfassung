@@ -36,7 +36,7 @@ from blueprints.calendar import calendar_routes_bp
 from blueprints.dev import dev_bp
 
 
-APP_VERSION = "v3.0.19.dev14"
+APP_VERSION = "v3.0.19.dev15"
 
 IS_DEV = os.environ.get("ZEITERFASSUNG_DEV_MODE") == "1"
 if IS_DEV:
@@ -8258,6 +8258,8 @@ def _render_staffing_day(iso_date, d, plan, plan_id, slot_data,
         time_str = (f" {slot['time_from']}–{slot['time_to']}"
                     if slot["time_from"] and slot["time_to"] else "")
 
+        _lead_uids = {tu["id"] for tu in team_users if tu["is_lead"]}
+
         def _present_row(a):
             _uc_bg, _uc_tx = _staffing_user_color(_row_uid(a))
             return (
@@ -8270,9 +8272,28 @@ def _render_staffing_day(iso_date, d, plan, plan_id, slot_data,
                    if _row_has(a, "iso_date") else "")
                 + '</div>'
             )
-        present_rows = "".join(
-            _present_row(a) for a in sd["present"]
-        ) or '<div style="color:var(--mu);font-size:12px;">–</div>'
+
+        _present_leads = [a for a in sd["present"] if _row_uid(a) in _lead_uids]
+        _present_staff = [a for a in sd["present"] if _row_uid(a) not in _lead_uids]
+
+        _lead_rows_html = "".join(_present_row(a) for a in _present_leads)
+        _staff_rows_html = "".join(_present_row(a) for a in _present_staff)
+
+        _sections = []
+        if _present_leads:
+            _sections.append(
+                f'<div style="font-size:10px;font-weight:700;text-transform:uppercase;'
+                f'letter-spacing:.04em;color:#eab308;margin:0 0 2px;">👑 {lead_label}</div>'
+                + _lead_rows_html
+            )
+        if _present_staff:
+            _sections.append(
+                f'<div style="font-size:10px;font-weight:700;text-transform:uppercase;'
+                f'letter-spacing:.04em;color:var(--mu);margin:{"6px" if _present_leads else "0"} 0 2px;">👤 '
+                f'{t("staffing.role_staff")}</div>'
+                + _staff_rows_html
+            )
+        present_rows = "".join(_sections) or '<div style="color:var(--mu);font-size:12px;">–</div>'
 
         absent_rows = "".join(
             '<div style="padding:3px 0;display:flex;align-items:center;gap:6px;">'
@@ -8285,8 +8306,9 @@ def _render_staffing_day(iso_date, d, plan, plan_id, slot_data,
             for a in sd["absent"]
         ) if sd["absent"] else ""
 
+        _can_assign = u.get("admin_role") in ("sysadmin", "timemanager")
         override_form = ""
-        if status != "ok":
+        if status != "ok" and _can_assign:
             present_uids = {_row_uid(a) for a in sd["present"]}
             _slot_role_req = slot["slot_role"] or "staff"
             # Sondereinsatz: bewusst OHNE Zeitplan-Abgleich — der Zweck des Overrides

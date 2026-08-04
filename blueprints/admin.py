@@ -12,7 +12,7 @@ import html as _html
 import re
 _re = re
 from db import connect
-from auth import login_required, admin_required, sysadmin_required, current_user, timemanager_required, is_sysadmin, is_timemanager, is_team_admin, set_active, set_admin_role, set_password, set_must_change_password, unlock_account, create_user
+from auth import login_required, admin_required, sysadmin_required, current_user, timemanager_required, staffing_assign_required, is_sysadmin, is_timemanager, is_team_admin, set_active, set_admin_role, set_password, set_must_change_password, unlock_account, create_user
 from calendar_seed import ALL_REGIONS, REGION_GROUPS
 from translations import t
 
@@ -7680,7 +7680,7 @@ def _render_override_respond(pending, u) -> str:
 
 
 @admin_bp.route("/admin/staffing", methods=["GET", "POST"])
-@timemanager_required
+@staffing_assign_required
 def admin_staffing():
     from app import bootstrap, add_flash, _feature_enabled
     bootstrap()
