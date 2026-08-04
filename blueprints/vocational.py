@@ -17,7 +17,7 @@ vocational_bp = Blueprint("vocational", __name__)
 @vocational_bp.post("/settings/vocational/add")
 @login_required
 def settings_vocational_add():
-    from app import bootstrap, add_flash, _parse_date_input
+    from app import bootstrap, add_flash, _parse_date_input, _school_year_to_dates
     bootstrap()
     u = current_user()
     stype    = request.form.get("schedule_type", "weekly")
@@ -29,8 +29,11 @@ def settings_vocational_add():
     work_tt    = request.form.get("work_time_to",      "").strip() or None
     date_from  = _parse_date_input(request.form.get("date_from")  or "")
     date_to    = _parse_date_input(request.form.get("date_to")    or "")
-    valid_from = _parse_date_input(request.form.get("valid_from") or "")
-    valid_to   = _parse_date_input(request.form.get("valid_to")   or "")
+    _school_year_raw = request.form.get("school_year", "").strip()
+    if _school_year_raw.isdigit():
+        valid_from, valid_to = _school_year_to_dates(int(_school_year_raw))
+    else:
+        valid_from = valid_to = None
     note = (request.form.get("note") or "").strip()
     if stype == "weekly":
         if weekday is None:
@@ -74,7 +77,7 @@ def settings_vocational_delete():
 @vocational_bp.post("/admin/users/<int:user_id>/vocational/add")
 @admin_required
 def admin_vocational_add(user_id: int):
-    from app import bootstrap, add_flash, _parse_date_input
+    from app import bootstrap, add_flash, _parse_date_input, _school_year_to_dates
     bootstrap()
     stype    = request.form.get("schedule_type", "weekly")
     voc_type = request.form.get("voc_type", "full")
@@ -83,8 +86,11 @@ def admin_vocational_add(user_id: int):
     work_tt    = request.form.get("work_time_to",   "").strip() or None
     date_from  = _parse_date_input(request.form.get("date_from")  or "")
     date_to    = _parse_date_input(request.form.get("date_to")    or "")
-    valid_from = _parse_date_input(request.form.get("valid_from") or "")
-    valid_to   = _parse_date_input(request.form.get("valid_to")   or "")
+    _school_year_raw = request.form.get("school_year", "").strip()
+    if _school_year_raw.isdigit():
+        valid_from, valid_to = _school_year_to_dates(int(_school_year_raw))
+    else:
+        valid_from = valid_to = None
     note = (request.form.get("note") or "").strip()
     if stype == "weekly" and voc_type != "half":
         work_tf = work_tt = None

@@ -36,7 +36,7 @@ from blueprints.calendar import calendar_routes_bp
 from blueprints.dev import dev_bp
 
 
-APP_VERSION = "v3.0.19.dev11"
+APP_VERSION = "v3.0.19.dev12"
 
 IS_DEV = os.environ.get("ZEITERFASSUNG_DEV_MODE") == "1"
 if IS_DEV:
@@ -2580,6 +2580,47 @@ def _date_input(name: str, value_iso: str = "", required: bool = False, min_targ
         f'<input type="date" class="dt-pick" value="{value_iso}" tabindex="-1" '
         f'onchange="dt_pick(this)"></div>'
     )
+
+
+def _school_year_options(selected_start_year: int = None) -> str:
+    """Dropdown-Optionen für Schuljahr-Auswahl (z.B. '2026/27')."""
+    import datetime as _dt
+    today = _dt.date.today()
+    # Schuljahr beginnt 1. August — vor August zählt das laufende
+    # Kalenderjahr als Start, ab August das neue.
+    current_start = today.year if today.month >= 8 else today.year - 1
+    if selected_start_year is None:
+        selected_start_year = current_start
+    opts = []
+    for y in range(current_start - 1, current_start + 4):
+        label = f"{y}/{str(y+1)[2:]}"
+        sel = " selected" if y == selected_start_year else ""
+        opts.append(f'<option value="{y}"{sel}>{label}</option>')
+    return "".join(opts)
+
+
+def _school_year_to_dates(start_year: int) -> tuple:
+    """(valid_from, valid_to) für ein Schuljahr — 01.08.Jahr1 bis 31.07.Jahr2."""
+    import datetime as _dt
+    vf = _dt.date(start_year, 8, 1).isoformat()
+    vt = _dt.date(start_year + 1, 7, 31).isoformat()
+    return vf, vt
+
+
+def _dates_to_school_year_label(valid_from: str, valid_to: str) -> str:
+    """Formatiert ein valid_from/valid_to-Paar als Schuljahr-Label,
+    falls es exakt einem Schuljahr entspricht — sonst Rohdaten."""
+    if not valid_from or not valid_to:
+        return (valid_from or "–") + " – " + (valid_to or "offen")
+    try:
+        import datetime as _dt
+        vf = _dt.date.fromisoformat(valid_from)
+        vt = _dt.date.fromisoformat(valid_to)
+        if vf.month == 8 and vf.day == 1 and vt.month == 7 and vt.day == 31 and vt.year == vf.year + 1:
+            return f"Schuljahr {vf.year}/{str(vf.year+1)[2:]}"
+    except (ValueError, TypeError):
+        pass
+    return valid_from + " – " + valid_to
 
 
 def _time_input(name: str, value: str = "", required: bool = False) -> str:

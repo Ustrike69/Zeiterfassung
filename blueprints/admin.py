@@ -954,7 +954,7 @@ def admin_users_new_post():
 @admin_bp.get("/admin/users/<int:user_id>/edit")
 @admin_required
 def admin_users_edit(user_id: int):
-    from app import bootstrap, flash_html, layout, FORM_ASSETS_JS, _date_input, _fmt_date_de, _fmt_minutes, _region_picker, _sched_form_html, _normalize_schedule, _get_user_schedules_all, _get_user_schedule_for_day, _vacation_calc, _STANDARD_TYPE_NAMES, APP_VERSION, _get_user_allowed_schedule_modes
+    from app import bootstrap, flash_html, layout, FORM_ASSETS_JS, _date_input, _fmt_date_de, _fmt_minutes, _region_picker, _sched_form_html, _normalize_schedule, _get_user_schedules_all, _get_user_schedule_for_day, _vacation_calc, _STANDARD_TYPE_NAMES, APP_VERSION, _get_user_allowed_schedule_modes, _school_year_options
     bootstrap()
     u = current_user()
     db = connect()
@@ -1368,8 +1368,11 @@ def admin_users_edit(user_id: int):
                 </div>
               </div>
             </div>
-            <div><label style="font-size:12px;color:var(--mu);">Gültig ab</label>{_date_input("valid_from", "")}</div>
-            <div><label style="font-size:12px;color:var(--mu);">Gültig bis</label>{_date_input("valid_to", "")}</div>
+            <div><label style="font-size:12px;color:var(--mu);">Schuljahr</label>
+              <select name="school_year" style="display:block;margin-top:4px;font-size:13px;">
+                {_school_year_options()}
+              </select>
+            </div>
             <button class="btn primary btn-sm" type="submit">{t('btn.add')}</button>
           </div>
         </form>

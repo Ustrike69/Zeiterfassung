@@ -26,7 +26,8 @@ def settings_view():
                       _render_security_accordion, _sched_form_html, _sched_daily_blocks_html,
                       _normalize_schedule, _get_user_holiday_region, _get_webcal_url,
                       _get_start_balance_minutes, _available_languages, _fmt_minutes_signed,
-                      _get_user_allowed_schedule_modes)
+                      _get_user_allowed_schedule_modes,
+                      _school_year_options, _dates_to_school_year_label)
     bootstrap()
     u = current_user()
     sched = _get_user_schedule_current(u["id"])
@@ -348,7 +349,7 @@ def settings_view():
         f"<td style='font-size:13px;'>{_WD_NAMES_VOC[int(e['weekday'])] if e['weekday'] is not None else '–'}</td>"
         f"<td style='font-size:13px;'>{'Ganztag' if not e['school_time_from'] else _fmt_time_voc(e['school_time_from'])+' – '+_fmt_time_voc(e['school_time_to'])}</td>"
         f"<td style='font-size:13px;'>{'–' if not e['work_time_from'] else _fmt_time_voc(e['work_time_from'])+' – '+_fmt_time_voc(e['work_time_to'])}</td>"
-        f"<td style='font-size:13px;'>{(e['valid_from'] or '–')+' – '+(e['valid_to'] or 'offen')}</td>"
+        f"<td style='font-size:13px;'>{_dates_to_school_year_label(e['valid_from'], e['valid_to'])}</td>"
         f"<td><form method='post' action='/settings/vocational/delete' style='display:inline;' onsubmit=\"return confirm('{t('confirm.delete_vocational')}');\">"
         f"<input type='hidden' name='entry_id' value='{e['id']}'>"
         f"<button class='btn btn-sm danger' type='submit' style='padding:2px 8px;'>×</button></form></td>"
@@ -426,12 +427,10 @@ def settings_view():
                 </div>
               </div>
               <div>
-                <label style="font-size:12px;color:var(--mu);">Gültig ab</label>
-                {_date_input("valid_from", "")}
-              </div>
-              <div>
-                <label style="font-size:12px;color:var(--mu);">Gültig bis</label>
-                {_date_input("valid_to", "")}
+                <label style="font-size:12px;color:var(--mu);">Schuljahr</label>
+                <select name="school_year" style="display:block;margin-top:4px;font-size:13px;">
+                  {_school_year_options()}
+                </select>
               </div>
               <button class="btn primary btn-sm" type="submit">{t('btn.add')}</button>
             </div>
