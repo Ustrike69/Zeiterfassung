@@ -7198,22 +7198,26 @@ def _render_staffing_week(data: dict, plan_id: int) -> str:
             status    = day_data["status"]
             color     = "#dc2626" if day_data.get("lead_missing") else _SC[status]
             _badge_bg = {"ok": "#16a34a", "warn": "#d97706", "empty": "#dc2626"}[status]
-            lead_html = " ".join(
+            lead_html = "".join(
+                f'<div style="margin-top:2px;">'
                 f'<span style="background:#eab308;color:#000;border-radius:3px;'
                 f'border-left:3px solid {_staffing_user_color(a["user_id"] if "user_id" in a.keys() else None)[0]};'
                 f'padding:1px 5px 1px 4px;font-size:11px;white-space:nowrap;"'
                 f' title="{_html.escape(lead_label)}: {_html.escape((a["display_name"] or a["username"] or "?"))}">'
                 f'♦ {_html.escape((a["display_name"] or a["username"] or "?")[:8])}</span>'
+                f'</div>'
                 for a in day_data.get("lead_present", [])
             )
             def _staff_badge(a):
                 _uc_bg, _uc_tx = _staffing_user_color(a["user_id"] if "user_id" in a.keys() else None)
                 return (
+                    f'<div style="margin-top:2px;">'
                     f'<span style="background:{_uc_bg};color:{_uc_tx};border-radius:3px;'
                     f'padding:1px 5px;font-size:11px;white-space:nowrap;font-weight:600;">'
                     f'{_html.escape((a["display_name"] or a["username"] or "?")[:10])}</span>'
+                    f'</div>'
                 )
-            staff_html = " ".join(
+            staff_html = "".join(
                 _staff_badge(a) for a in day_data.get("staff_present", [])
             )
             def _absent_badge(a):
@@ -7236,23 +7240,20 @@ def _render_staffing_week(data: dict, plan_id: int) -> str:
                 if day_data.get("lead_missing") else ""
             )
             _lead_row = (
-                f'<div style="display:flex;align-items:center;gap:4px;flex-wrap:wrap;'
-                f'margin-top:4px;padding:4px 5px;border-radius:5px;'
+                f'<div style="margin-top:4px;padding:4px 5px;border-radius:5px;'
                 f'background:color-mix(in srgb,#eab308 10%,transparent);'
                 f'border-left:2px solid #eab308;">'
-                f'<span style="font-size:9px;font-weight:700;text-transform:uppercase;'
-                f'letter-spacing:.03em;color:#eab308;white-space:nowrap;">👑 {_html.escape(lead_label)}</span>'
+                f'<div style="font-size:9px;font-weight:700;text-transform:uppercase;'
+                f'letter-spacing:.03em;color:#eab308;">👑 {_html.escape(lead_label)}</div>'
                 f'{lead_html}</div>'
                 if lead_html else ""
             )
             _staff_row = (
-                f'<div style="display:flex;align-items:center;gap:4px;flex-wrap:wrap;'
-                f'margin-top:4px;padding:4px 5px;border-radius:5px;'
+                f'<div style="margin-top:4px;padding:4px 5px;border-radius:5px;'
                 f'background:color-mix(in srgb,var(--mu) 8%,transparent);'
                 f'border-left:2px solid var(--mu);">'
-                f'<span style="font-size:9px;font-weight:700;text-transform:uppercase;'
-                f'letter-spacing:.03em;color:var(--mu);white-space:nowrap;">👤 '
-                f'{t("staffing.role_staff")}</span>'
+                f'<div style="font-size:9px;font-weight:700;text-transform:uppercase;'
+                f'letter-spacing:.03em;color:var(--mu);">👤 {t("staffing.role_staff")}</div>'
                 f'{staff_html}</div>'
                 if staff_html else ""
             )
