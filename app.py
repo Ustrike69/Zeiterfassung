@@ -36,7 +36,7 @@ from blueprints.calendar import calendar_routes_bp
 from blueprints.dev import dev_bp
 
 
-APP_VERSION = "v3.0.20.dev1"
+APP_VERSION = "v3.0.20.dev2"
 
 IS_DEV = os.environ.get("ZEITERFASSUNG_DEV_MODE") == "1"
 if IS_DEV:
@@ -7790,6 +7790,24 @@ def _get_staffing_week_data(plan_id: int) -> dict:
             f"WHERE user_id IN ({ph}) AND date_from <= ? AND date_to >= ?",
             (*user_ids, d_to, d_from)
         ).fetchall()
+
+    overrides_w = db.execute("""
+        SELECT so.slot_id, so.iso_date, so.user_id, so.status,
+               u.username, u.display_name, ut.is_lead
+        FROM staffing_overrides so
+        JOIN users u ON u.id = so.user_id
+        LEFT JOIN user_teams ut ON ut.user_id = so.user_id AND ut.team_id = ?
+        WHERE so.plan_id=? AND so.iso_date BETWEEN ? AND ?
+          AND so.status IN ('assigned','confirmed')
+    """, (
+        _plan_row["team_id"] if _plan_row else None,
+        plan_id, days[0].isoformat(), days[-1].isoformat()
+    )).fetchall()
+
+    override_map = {}
+    for o in overrides_w:
+        override_map.setdefault((o["slot_id"], o["iso_date"]), []).append(o)
+
     db.close()
 
     _voc_cache_w: dict = {}
@@ -7836,6 +7854,16 @@ def _get_staffing_week_data(plan_id: int) -> dict:
                         present.append(a)
                 else:
                     present.append(a)
+
+            # Sonderschichten (Overrides) für diesen Slot/Tag ergänzen —
+            # nur User hinzufügen, die nicht bereits regulär present sind
+            _already_present_uids = {p["user_id"] for p in present}
+            for o in override_map.get((slot["id"], iso), []):
+                if o["user_id"] in _already_present_uids:
+                    continue
+                present.append(o)
+                _already_present_uids.add(o["user_id"])
+
             count         = len(present)
             min_s         = slot["min_staff"]
             min_l         = int(slot["min_lead"] or 0)
@@ -8097,17 +8125,20 @@ def _render_staffing_week(data: dict, plan_id: int) -> str:
                 f'border-left:3px solid {_staffing_user_color(a["user_id"] if "user_id" in a.keys() else None)[0]};'
                 f'padding:1px 5px 1px 4px;font-size:11px;white-space:nowrap;"'
                 f' title="{_html.escape(lead_label)}: {_html.escape((a["display_name"] or a["username"] or "?"))}">'
-                f'♦ {_html.escape((a["display_name"] or a["username"] or "?")[:8])}</span>'
+                f'♦ {_html.escape((a["display_name"] or a["username"] or "?")[:8])}'
+                f'{" ⭐" if ("status" in a.keys() and a["status"] in ("assigned", "confirmed")) else ""}</span>'
                 f'</div>'
                 for a in day_data.get("lead_present", [])
             )
             def _staff_badge(a):
                 _uc_bg, _uc_tx = _staffing_user_color(a["user_id"] if "user_id" in a.keys() else None)
+                _is_override = "status" in a.keys() and a["status"] in ("assigned", "confirmed")
+                _star = " ⭐" if _is_override else ""
                 return (
                     f'<div style="margin-top:2px;">'
                     f'<span style="background:{_uc_bg};color:{_uc_tx};border-radius:3px;'
                     f'padding:1px 5px;font-size:11px;white-space:nowrap;font-weight:600;">'
-                    f'{_html.escape((a["display_name"] or a["username"] or "?")[:10])}</span>'
+                    f'{_html.escape((a["display_name"] or a["username"] or "?")[:10])}{_star}</span>'
                     f'</div>'
                 )
             staff_html = "".join(
