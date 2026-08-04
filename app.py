@@ -36,7 +36,7 @@ from blueprints.calendar import calendar_routes_bp
 from blueprints.dev import dev_bp
 
 
-APP_VERSION = "v3.0.19.dev2"
+APP_VERSION = "v3.0.19.dev3"
 
 IS_DEV = os.environ.get("ZEITERFASSUNG_DEV_MODE") == "1"
 if IS_DEV:
@@ -7861,16 +7861,21 @@ def _render_staffing_week(data: dict, plan_id: int) -> str:
             _badge_bg = {"ok": "#16a34a", "warn": "#d97706", "empty": "#dc2626"}[status]
             lead_html = " ".join(
                 f'<span style="background:#eab308;color:#000;border-radius:3px;'
-                f'padding:1px 5px;font-size:11px;white-space:nowrap;"'
+                f'border-left:3px solid {_staffing_user_color(a["user_id"] if "user_id" in a.keys() else None)[0]};'
+                f'padding:1px 5px 1px 4px;font-size:11px;white-space:nowrap;"'
                 f' title="{_html.escape(lead_label)}: {_html.escape((a["display_name"] or a["username"] or "?"))}">'
                 f'♦ {_html.escape((a["display_name"] or a["username"] or "?")[:8])}</span>'
                 for a in day_data.get("lead_present", [])
             )
+            def _staff_badge(a):
+                _uc_bg, _uc_tx = _staffing_user_color(a["user_id"] if "user_id" in a.keys() else None)
+                return (
+                    f'<span style="background:{_uc_bg};color:{_uc_tx};border-radius:3px;'
+                    f'padding:1px 5px;font-size:11px;white-space:nowrap;font-weight:600;">'
+                    f'{_html.escape((a["display_name"] or a["username"] or "?")[:10])}</span>'
+                )
             staff_html = " ".join(
-                f'<span style="background:#16a34a;color:#fff;border-radius:3px;'
-                f'padding:1px 5px;font-size:11px;white-space:nowrap;">'
-                f'{_html.escape((a["display_name"] or a["username"] or "?")[:10])}</span>'
-                for a in day_data.get("staff_present", [])
+                _staff_badge(a) for a in day_data.get("staff_present", [])
             )
             def _absent_badge(a):
                 return (
@@ -8073,6 +8078,21 @@ def _render_staffing_view(plans, plan_id, view, data, u) -> str:
     </div>"""
 
 
+def _staffing_user_color(user_id: int) -> tuple:
+    """Deterministische, gut unterscheidbare Farbe pro User (bg, text)."""
+    _PALETTE = [
+        ("#2563eb", "#fff"), ("#dc2626", "#fff"), ("#16a34a", "#fff"),
+        ("#d97706", "#fff"), ("#7c3aed", "#fff"), ("#0891b2", "#fff"),
+        ("#db2777", "#fff"), ("#65a30d", "#fff"), ("#ea580c", "#fff"),
+        ("#4f46e5", "#fff"), ("#0d9488", "#fff"), ("#c026d3", "#fff"),
+        ("#ca8a04", "#000"), ("#059669", "#fff"), ("#e11d48", "#fff"),
+        ("#3b82f6", "#fff"),
+    ]
+    if not user_id:
+        return ("#6b7280", "#fff")
+    return _PALETTE[int(user_id) % len(_PALETTE)]
+
+
 def _render_staffing_day(iso_date, d, plan, plan_id, slot_data,
                           team_users, absent_ids, absences,
                           overrides, accepted, u) -> str:
@@ -8154,15 +8174,20 @@ def _render_staffing_day(iso_date, d, plan, plan_id, slot_data,
         time_str = (f" {slot['time_from']}–{slot['time_to']}"
                     if slot["time_from"] and slot["time_to"] else "")
 
+        def _present_row(a):
+            _uc_bg, _uc_tx = _staffing_user_color(_row_uid(a))
+            return (
+                '<div style="padding:3px 0;display:flex;align-items:center;gap:6px;">'
+                f'<span style="background:{_uc_bg};color:{_uc_tx};border-radius:3px;'
+                'padding:1px 8px;font-size:11px;font-weight:600;">'
+                + _html.escape(_row_name(a)) + '</span>'
+                + '<span style="color:#16a34a;font-size:12px;">✓</span>'
+                + (' <span style="font-size:10px;color:#a855f7;">⭐ Sonder</span>'
+                   if _row_has(a, "iso_date") else "")
+                + '</div>'
+            )
         present_rows = "".join(
-            '<div style="padding:3px 0;display:flex;align-items:center;gap:6px;">'
-            '<span style="background:#16a34a;color:#fff;border-radius:3px;'
-            'padding:1px 6px;font-size:11px;">✓</span>'
-            + _html.escape(_row_name(a))
-            + (' <span style="font-size:10px;color:#a855f7;">⭐ Sonder</span>'
-               if _row_has(a, "iso_date") else "")
-            + '</div>'
-            for a in sd["present"]
+            _present_row(a) for a in sd["present"]
         ) or '<div style="color:var(--mu);font-size:12px;">–</div>'
 
         absent_rows = "".join(
