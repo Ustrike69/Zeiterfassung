@@ -179,8 +179,10 @@ def absences_new_post():
                      _validate_absence_dates, _is_range_locked, _range_before_start_date,
                      _get_user_enabled_absence_type_ids, _vacation_limit_check, _fmt_vac_days,
                      _has_overlap, _send_approval_request_mail, _sync_to_icloud, app,
-                     _check_other_leads_absent)
+                     _check_other_leads_absent, _find_staffing_gaps_for_absence,
+                     _store_staffing_conflicts)
     from flask import session
+    import html as _html
     bootstrap()
     u = current_user()
     type_id = int(request.form.get("type_id") or 0)
@@ -250,6 +252,47 @@ def absences_new_post():
     _needs_approval = type_id in _art_ids
     _approver_id = (_urow["approver_id"] if _urow else None) if _needs_approval else None
 
+    _confirm_gaps = request.form.get("confirm_gaps") == "1"
+    _gaps = []
+    if date_from and date_to:
+        _gaps = _find_staffing_gaps_for_absence(u["id"], date_from, date_to)
+
+    if _gaps and not _confirm_gaps:
+        db.close()
+        from app import bootstrap as _bs, layout, flash_html, APP_VERSION, _fmt_date_de
+        from flask import render_template_string
+        _gap_rows = "".join(
+            f'<tr><td>{_fmt_date_de(g["iso_date"])}</td>'
+            f'<td>{_html.escape(g["plan_name"])}</td>'
+            f'<td>{_html.escape(g["slot_label"])}</td>'
+            f'<td>{g["count"]}/{g["min_staff"]}'
+            f'{" · Leiter " + str(g["lead_count"]) + "/" + str(g["min_lead"]) if g["min_lead"] else ""}'
+            f'</td></tr>'
+            for g in _gaps
+        )
+        _hidden_fields = "".join(
+            f'<input type="hidden" name="{k}" value="{_html.escape(str(request.form.get(k, "")))}">'
+            for k in ["type_id", "date_from", "date_to", "is_half_day", "comment"]
+        )
+        body = f"""
+        {flash_html()}
+        <div class="card">
+          <h3>⚠️ Lücken im Besetzungsplan</h3>
+          <p>Deine Abwesenheit führt an folgenden Tagen zu einer Unterbesetzung:</p>
+          <table>
+            <thead><tr><th>Datum</th><th>Plan</th><th>Slot</th><th>Besetzung</th></tr></thead>
+            <tbody>{_gap_rows}</tbody>
+          </table>
+          <form method="post" action="/absences/new" style="margin-top:14px;">
+            {_hidden_fields}
+            <input type="hidden" name="confirm_gaps" value="1">
+            <button class="btn primary" type="submit">Trotzdem senden</button>
+            <a class="btn" href="/absences/new">Abbrechen</a>
+          </form>
+        </div>
+        """
+        return render_template_string(layout("Lücken im Plan", body, u, APP_VERSION))
+
     cur = db.execute(
         "INSERT INTO absences(user_id,type_id,date_from,date_to,is_half_day,comment) VALUES(?,?,?,?,?,?)",
         (u["id"], type_id, date_from, date_to, is_half_day, comment),
@@ -277,6 +320,13 @@ def absences_new_post():
         except Exception as _e:
             current_app.logger.error("iCloud Sync Fehler (new): %s", _e)
         add_flash(t("absences.saved"), "success")
+
+    if _gaps:
+        _store_staffing_conflicts(new_id, _gaps)
+        add_flash(
+            f"Hinweis: {len(_gaps)} Besetzungslücke(n) wurden zur Bearbeitung vorgemerkt.",
+            "warning"
+        )
 
     _warn_teams = _check_other_leads_absent(u["id"], date_from, date_to)
     for _tn in _warn_teams:

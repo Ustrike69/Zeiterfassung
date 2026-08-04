@@ -36,7 +36,7 @@ from blueprints.calendar import calendar_routes_bp
 from blueprints.dev import dev_bp
 
 
-APP_VERSION = "v3.0.19.dev20"
+APP_VERSION = "v3.0.20.dev1"
 
 IS_DEV = os.environ.get("ZEITERFASSUNG_DEV_MODE") == "1"
 if IS_DEV:
@@ -353,6 +353,123 @@ def _user_works_in_slot(user_id: int, iso_date: str, time_from: str, time_to: st
         except (ValueError, IndexError):
             continue
     return False
+
+
+def _find_staffing_gaps_for_absence(user_id: int, date_from: str, date_to: str) -> list:
+    """Prüft für jeden Tag im Zeitraum, ob die Abwesenheit von user_id
+    zu einer Unterbesetzung (< min_staff oder < min_lead) in einem
+    Besetzungsplan seines Teams führt. Gibt eine Liste von Konflikt-
+    Dicts zurück: {iso_date, plan_id, plan_name, slot_id, slot_label,
+    count, min_staff, lead_count, min_lead}.
+    """
+    gaps = []
+    try:
+        d0 = datetime.date.fromisoformat(date_from)
+        d1 = datetime.date.fromisoformat(date_to)
+    except (ValueError, TypeError):
+        return gaps
+
+    def _auid(a):
+        return a["user_id"] if "user_id" in a.keys() else a["id"]
+
+    db = connect()
+    try:
+        plans = db.execute("""
+            SELECT sp.id, sp.name, sp.team_id, sp.auto_derive
+            FROM staffing_plans sp
+            JOIN user_teams ut ON ut.team_id = sp.team_id
+            WHERE ut.user_id=? AND sp.active=1
+        """, (user_id,)).fetchall()
+        if not plans:
+            return gaps
+
+        for plan in plans:
+            slots = db.execute(
+                "SELECT * FROM staffing_slots WHERE plan_id=?", (plan["id"],)
+            ).fetchall()
+            team_users = db.execute("""
+                SELECT u.id, u.username, u.display_name, ut.is_lead
+                FROM users u JOIN user_teams ut ON ut.user_id=u.id
+                WHERE ut.team_id=? AND u.is_active=1
+            """, (plan["team_id"],)).fetchall()
+            lead_uids = {tu["id"] for tu in team_users if tu["is_lead"]}
+
+            if plan["auto_derive"]:
+                assign_map = {slot["id"]: list(team_users) for slot in slots}
+            else:
+                assignments = db.execute("""
+                    SELECT sa.user_id, sa.slot_id, sa.is_lead
+                    FROM staffing_assignments sa
+                    WHERE sa.slot_id IN (SELECT id FROM staffing_slots WHERE plan_id=?)
+                """, (plan["id"],)).fetchall()
+                assign_map = {}
+                for a in assignments:
+                    assign_map.setdefault(a["slot_id"], []).append(a)
+
+            d = d0
+            while d <= d1:
+                iso = d.isoformat()
+                # Andere Abwesenheiten an diesem Tag (ohne die neue Anfrage)
+                other_absent = db.execute(
+                    "SELECT user_id FROM absences WHERE date_from<=? AND date_to>=? AND user_id!=?",
+                    (iso, iso, user_id)
+                ).fetchall()
+                other_absent_ids = {a["user_id"] for a in other_absent}
+                # Die neue Abwesenheit simulieren
+                absent_ids_sim = other_absent_ids | {user_id}
+
+                for slot in slots:
+                    if not _slot_applies_on_date(slot, iso, plan_id=plan["id"]):
+                        continue
+                    assigned = assign_map.get(slot["id"], [])
+                    is_user_in_slot = any(_auid(a) == user_id for a in assigned)
+                    if not is_user_in_slot:
+                        continue
+
+                    _tf, _tt = slot["time_from"], slot["time_to"]
+                    present_count = 0
+                    lead_count = 0
+                    for a in assigned:
+                        _uid = _auid(a)
+                        if _uid in absent_ids_sim:
+                            continue
+                        if _tf and _tt and not _user_works_in_slot(_uid, iso, _tf, _tt):
+                            continue
+                        present_count += 1
+                        if _uid in lead_uids:
+                            lead_count += 1
+
+                    min_s = slot["min_staff"]
+                    min_l = int(slot["min_lead"] or 0)
+                    lead_ok = (lead_count >= min_l) if min_l > 0 else True
+                    if present_count < min_s or not lead_ok:
+                        gaps.append({
+                            "iso_date": iso, "plan_id": plan["id"], "plan_name": plan["name"],
+                            "slot_id": slot["id"], "slot_label": slot["label"],
+                            "count": present_count, "min_staff": min_s,
+                            "lead_count": lead_count, "min_lead": min_l,
+                        })
+                d += datetime.timedelta(days=1)
+    finally:
+        db.close()
+    return gaps
+
+
+def _store_staffing_conflicts(absence_id: int, gaps: list) -> None:
+    """Speichert erkannte Konflikte zur Abarbeitung durch Zeitmanager."""
+    if not gaps:
+        return
+    db = connect()
+    try:
+        for g in gaps:
+            db.execute("""
+                INSERT INTO absence_staffing_conflicts
+                (absence_id, plan_id, slot_id, iso_date, status)
+                VALUES (?,?,?,?,'open')
+            """, (absence_id, g["plan_id"], g["slot_id"], g["iso_date"]))
+        db.commit()
+    finally:
+        db.close()
 
 
 _COMMON_TIMEZONES = [
@@ -8184,6 +8301,11 @@ def _render_staffing_view(plans, plan_id, view, data, u) -> str:
         manage_link = (
             f'<a href="/admin/staffing" class="btn btn-sm" style="margin-left:8px;">'
             f'⚙ {t("staffing.manage_plans")}</a>'
+        )
+    if u.get("admin_role") in ("sysadmin", "timemanager", "team_admin"):
+        manage_link += (
+            f'<a href="/staffing/conflicts" class="btn btn-sm" style="margin-left:4px;">'
+            f'📋 Konflikte</a>'
         )
 
     _is_readonly = u.get("admin_role") not in ("sysadmin", "timemanager", "hr") and not u.get("is_approver")

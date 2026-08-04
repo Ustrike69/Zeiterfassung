@@ -11,7 +11,7 @@ approvals_bp = Blueprint("approvals", __name__)
 @approvals_bp.get("/approvals")
 @login_required
 def approvals_view():
-    from app import bootstrap, flash_html, layout, APP_VERSION, _fmt_iso_short, _effective_approver_ids
+    from app import bootstrap, flash_html, layout, APP_VERSION, _fmt_iso_short, _effective_approver_ids, _find_staffing_gaps_for_absence
     import datetime, html as _html
     bootstrap()
     u = current_user()
@@ -24,7 +24,7 @@ def approvals_view():
         _ph = ",".join("?" * len(_approver_ids))
         pending = db.execute(f"""
             SELECT aa.id AS approval_id, aa.status, aa.created_at,
-                   a.id AS absence_id, a.date_from, a.date_to, a.is_half_day,
+                   a.id AS absence_id, a.user_id, a.date_from, a.date_to, a.is_half_day,
                    at.name AS typ, at.color AS typ_color,
                    usr.username, usr.display_name
             FROM absence_approvals aa
@@ -51,6 +51,12 @@ def approvals_view():
     finally:
         db.close()
 
+    _pending_gaps = {}
+    for p in pending:
+        _g = _find_staffing_gaps_for_absence(p["user_id"], str(p["date_from"])[:10], str(p["date_to"])[:10])
+        if _g:
+            _pending_gaps[p["approval_id"]] = _g
+
     def _uname(row):
         return _html.escape(row["display_name"] or row["username"])
 
@@ -76,9 +82,17 @@ def approvals_view():
     pending_rows = ""
     for p in pending:
         mid = f"m{p['approval_id']}"
+        _gap_hint = ""
+        if p["approval_id"] in _pending_gaps:
+            _gcount = len(_pending_gaps[p["approval_id"]])
+            _gap_days = ", ".join(sorted({g["iso_date"] for g in _pending_gaps[p["approval_id"]]}))
+            _gap_hint = (
+                f'<div style="font-size:11px;color:#dc2626;margin-top:2px;">'
+                f'⚠️ {_gcount} Besetzungskonflikt(e): {_html.escape(_gap_days)}</div>'
+            )
         pending_rows += (
             f"<tr>"
-            f"<td>{_uname(p)}</td>"
+            f"<td>{_uname(p)}{_gap_hint}</td>"
             f"<td>{_typ_badge(p)}</td>"
             f"<td>{_fmt_iso_short(p['date_from'])}</td>"
             f"<td>{_fmt_iso_short(p['date_to'])}</td>"
@@ -159,7 +173,7 @@ def approvals_view():
 @approvals_bp.post("/approvals/<int:approval_id>/approve")
 @login_required
 def approvals_approve(approval_id: int):
-    from app import bootstrap, add_flash, _notify_absence_decision, _effective_approver_ids
+    from app import bootstrap, add_flash, _notify_absence_decision, _effective_approver_ids, _find_staffing_gaps_for_absence, _store_staffing_conflicts
     bootstrap()
     u = current_user()
     _approver_ids = _effective_approver_ids(u)
@@ -169,7 +183,7 @@ def approvals_approve(approval_id: int):
     try:
         _ph = ",".join("?" * len(_approver_ids))
         aa = db.execute(
-            "SELECT aa.id, a.user_id, a.date_from, a.date_to, at.name AS type_name "
+            "SELECT aa.id, aa.absence_id, a.user_id, a.date_from, a.date_to, at.name AS type_name "
             "FROM absence_approvals aa "
             "JOIN absences a ON a.id = aa.absence_id "
             "JOIN absence_types at ON at.id = a.type_id "
@@ -186,6 +200,16 @@ def approvals_approve(approval_id: int):
         req = db.execute(
             "SELECT id, email, language FROM users WHERE id=?", (aa["user_id"],)
         ).fetchone()
+
+        _gaps = _find_staffing_gaps_for_absence(aa["user_id"], aa["date_from"], aa["date_to"])
+        if _gaps:
+            # Nur speichern falls noch nicht vorhanden (Duplikate vermeiden)
+            _existing = db.execute(
+                "SELECT COUNT(*) as c FROM absence_staffing_conflicts WHERE absence_id=?",
+                (aa["absence_id"],)
+            ).fetchone()
+            if not _existing or _existing["c"] == 0:
+                _store_staffing_conflicts(aa["absence_id"], _gaps)
     finally:
         db.close()
     if req:

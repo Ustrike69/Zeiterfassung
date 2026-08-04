@@ -319,3 +319,84 @@ def staffing_view():
     return render_template_string(layout(t("nav.staffing"), body, u, APP_VERSION))
 
 
+@staffing_bp.get("/staffing/conflicts")
+@login_required
+def staffing_conflicts_list():
+    from app import bootstrap, layout, flash_html, APP_VERSION, _fmt_date_de, _team_admin_allowed_team_ids
+    from flask import render_template_string, abort
+    import html as _html
+    bootstrap()
+    u = current_user()
+    if u.get("admin_role") not in ("sysadmin", "timemanager", "team_admin"):
+        abort(403)
+
+    db = connect()
+    try:
+        _team_filter = ""
+        _params = []
+        if u.get("admin_role") == "team_admin":
+            _ids = list(_team_admin_allowed_team_ids(u))
+            if _ids:
+                _ph = ",".join("?" * len(_ids))
+                _team_filter = f" AND sp.team_id IN ({_ph})"
+                _params = _ids
+            else:
+                _team_filter = " AND 0"
+
+        rows = db.execute(f"""
+            SELECT c.id, c.iso_date, c.status, sp.name AS plan_name,
+                   ss.label AS slot_label, a.date_from, a.date_to,
+                   usr.username, usr.display_name
+            FROM absence_staffing_conflicts c
+            JOIN staffing_plans sp ON sp.id = c.plan_id
+            JOIN staffing_slots ss ON ss.id = c.slot_id
+            JOIN absences a ON a.id = c.absence_id
+            JOIN users usr ON usr.id = a.user_id
+            WHERE c.status='open'{_team_filter}
+            ORDER BY c.iso_date
+        """, _params).fetchall()
+    finally:
+        db.close()
+
+    rows_html = "".join(
+        f"<tr><td>{_fmt_date_de(r['iso_date'])}</td>"
+        f"<td>{_html.escape(r['plan_name'])}</td>"
+        f"<td>{_html.escape(r['slot_label'])}</td>"
+        f"<td>{_html.escape(r['display_name'] or r['username'])}</td>"
+        f"<td><form method='post' action='/staffing/conflicts/{r['id']}/resolve' style='display:inline;'>"
+        f"<button class='btn btn-sm' type='submit'>✓ Erledigt</button></form></td></tr>"
+        for r in rows
+    ) or "<tr><td colspan='5' style='color:var(--mu);'>Keine offenen Konflikte.</td></tr>"
+
+    body = f"""
+    {flash_html()}
+    <div class="card">
+      <h3>📋 Offene Besetzungskonflikte</h3>
+      <table>
+        <thead><tr><th>Datum</th><th>Plan</th><th>Slot</th><th>Betroffen</th><th></th></tr></thead>
+        <tbody>{rows_html}</tbody>
+      </table>
+    </div>
+    """
+    return render_template_string(layout("Besetzungskonflikte", body, u, APP_VERSION))
+
+
+@staffing_bp.post("/staffing/conflicts/<int:conflict_id>/resolve")
+@login_required
+def staffing_conflict_resolve(conflict_id: int):
+    from app import bootstrap
+    from flask import abort
+    bootstrap()
+    u = current_user()
+    if u.get("admin_role") not in ("sysadmin", "timemanager", "team_admin"):
+        abort(403)
+    db = connect()
+    db.execute(
+        "UPDATE absence_staffing_conflicts SET status='resolved', resolved_by=?, resolved_at=datetime('now') WHERE id=?",
+        (u["id"], conflict_id)
+    )
+    db.commit()
+    db.close()
+    return redirect(url_for("staffing.staffing_conflicts_list"))
+
+

@@ -184,6 +184,20 @@ def init_db():
     """)
     db.execute("CREATE INDEX IF NOT EXISTS idx_absences_user_from_to ON absences(user_id, date_from, date_to)")
 
+    db.execute("""CREATE TABLE IF NOT EXISTS absence_staffing_conflicts (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        absence_id INTEGER NOT NULL REFERENCES absences(id) ON DELETE CASCADE,
+        plan_id INTEGER NOT NULL REFERENCES staffing_plans(id) ON DELETE CASCADE,
+        slot_id INTEGER NOT NULL REFERENCES staffing_slots(id) ON DELETE CASCADE,
+        iso_date TEXT NOT NULL,
+        status TEXT NOT NULL DEFAULT 'open',
+        resolved_by INTEGER REFERENCES users(id),
+        resolved_at TEXT,
+        created_at TEXT DEFAULT (datetime('now'))
+    )""")
+    db.execute("CREATE INDEX IF NOT EXISTS idx_conflicts_status ON absence_staffing_conflicts(status, iso_date)")
+    db.execute("CREATE INDEX IF NOT EXISTS idx_conflicts_absence ON absence_staffing_conflicts(absence_id)")
+
     db.execute("""
     CREATE TABLE IF NOT EXISTS absence_remarks (
         id INTEGER PRIMARY KEY AUTOINCREMENT,
