@@ -2473,6 +2473,12 @@ def admin_home():
     team_members: dict = {}
     for _r in _tm_rows:
         team_members.setdefault(_r["team_id"], []).append(_r["user_id"])
+    team_leads: dict = {}
+    _lead_rows = db.execute(
+        "SELECT team_id, user_id FROM user_teams WHERE is_lead=1"
+    ).fetchall()
+    for _lr in _lead_rows:
+        team_leads.setdefault(_lr["team_id"], set()).add(_lr["user_id"])
     if _feature_enabled("staffing"):
         plans = db.execute(
             "SELECT sp.*, t.name as team_name FROM staffing_plans sp "
@@ -2837,7 +2843,7 @@ document.addEventListener('DOMContentLoaded',function(){{
       </button>
       <div class="acc-body" id="acc-teams-body">
         <div class="acc-inner">
-          {_render_admin_teams_inline(teams, _all_active_users, team_members)}
+          {_render_admin_teams_inline(teams, _all_active_users, team_members, team_leads)}
         </div>
       </div>
     </div>"""
@@ -4438,7 +4444,8 @@ def _render_admin_teams(teams, all_users, team_members) -> str:
     </script>"""
 
 
-def _render_admin_teams_inline(teams, all_users, team_members) -> str:
+def _render_admin_teams_inline(teams, all_users, team_members, team_leads=None) -> str:
+    team_leads = team_leads or {}
     team_rows = ""
     for tm in teams:
         tid = tm["id"]
@@ -4448,11 +4455,24 @@ def _render_admin_teams_inline(teams, all_users, team_members) -> str:
         cnt   = tm["member_count"]
         cur_region = tm["holiday_region"] or "" if "holiday_region" in tm.keys() else ""
         member_ids = team_members.get(tid, [])
+        lead_ids_for_team = team_leads.get(tid, set())
         checkboxes = "".join(
-            f'<label style="display:flex;align-items:center;gap:6px;margin-bottom:4px;">'
-            f'<input type="checkbox" name="user_ids" value="{u["id"]}"'
+            f'<div style="display:flex;align-items:center;gap:10px;margin-bottom:4px;'
+            f'padding:4px 6px;border-radius:6px;background:'
+            f'{"rgba(234,179,8,0.08)" if u["id"] in lead_ids_for_team else "transparent"};">'
+            f'<label style="display:flex;align-items:center;gap:6px;flex:1;">'
+            f'<input type="checkbox" name="user_ids" value="{u["id"]}" '
+            f'onchange="var lb=document.getElementById(\'lead-{tid}-{u["id"]}\');'
+            f'if(lb){{lb.style.display=this.checked?\'inline-flex\':\'none\';'
+            f'if(!this.checked)lb.querySelector(\'input\').checked=false;}}"'
             f'{" checked" if u["id"] in member_ids else ""}>'
             f'{_html.escape(u["display_name"] or u["username"])}</label>'
+            f'<label id="lead-{tid}-{u["id"]}" style="display:'
+            f'{"inline-flex" if u["id"] in member_ids else "none"};align-items:center;gap:4px;'
+            f'font-size:12px;color:var(--mu);">'
+            f'<input type="checkbox" name="lead_user_ids" value="{u["id"]}"'
+            f'{" checked" if u["id"] in lead_ids_for_team else ""}> 👑 Leiter</label>'
+            f'</div>'
             for u in all_users
         )
         team_rows += f"""

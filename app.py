@@ -36,7 +36,7 @@ from blueprints.calendar import calendar_routes_bp
 from blueprints.dev import dev_bp
 
 
-APP_VERSION = "v3.0.18"
+APP_VERSION = "v3.0.19.dev1"
 
 IS_DEV = os.environ.get("ZEITERFASSUNG_DEV_MODE") == "1"
 if IS_DEV:
@@ -5866,7 +5866,8 @@ def _render_admin_teams(teams, all_users, team_members) -> str:
     </script>"""
 
 
-def _render_admin_teams_inline(teams, all_users, team_members) -> str:
+def _render_admin_teams_inline(teams, all_users, team_members, team_leads=None) -> str:
+    team_leads = team_leads or {}
     team_rows = ""
     for tm in teams:
         tid = tm["id"]
@@ -5876,11 +5877,24 @@ def _render_admin_teams_inline(teams, all_users, team_members) -> str:
         cnt   = tm["member_count"]
         cur_region = tm["holiday_region"] or "" if "holiday_region" in tm.keys() else ""
         member_ids = team_members.get(tid, [])
+        lead_ids_for_team = team_leads.get(tid, set())
         checkboxes = "".join(
-            f'<label style="display:flex;align-items:center;gap:6px;margin-bottom:4px;">'
-            f'<input type="checkbox" name="user_ids" value="{u["id"]}"'
+            f'<div style="display:flex;align-items:center;gap:10px;margin-bottom:4px;'
+            f'padding:4px 6px;border-radius:6px;background:'
+            f'{"rgba(234,179,8,0.08)" if u["id"] in lead_ids_for_team else "transparent"};">'
+            f'<label style="display:flex;align-items:center;gap:6px;flex:1;">'
+            f'<input type="checkbox" name="user_ids" value="{u["id"]}" '
+            f'onchange="var lb=document.getElementById(\'lead-{tid}-{u["id"]}\');'
+            f'if(lb){{lb.style.display=this.checked?\'inline-flex\':\'none\';'
+            f'if(!this.checked)lb.querySelector(\'input\').checked=false;}}"'
             f'{" checked" if u["id"] in member_ids else ""}>'
             f'{_html.escape(u["display_name"] or u["username"])}</label>'
+            f'<label id="lead-{tid}-{u["id"]}" style="display:'
+            f'{"inline-flex" if u["id"] in member_ids else "none"};align-items:center;gap:4px;'
+            f'font-size:12px;color:var(--mu);">'
+            f'<input type="checkbox" name="lead_user_ids" value="{u["id"]}"'
+            f'{" checked" if u["id"] in lead_ids_for_team else ""}> 👑 Leiter</label>'
+            f'</div>'
             for u in all_users
         )
         team_rows += f"""
