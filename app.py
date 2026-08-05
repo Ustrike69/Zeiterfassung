@@ -37,7 +37,7 @@ from blueprints.dev import dev_bp
 from blueprints.my_schedule import my_schedule_bp
 
 
-APP_VERSION = "v3.0.21"
+APP_VERSION = "v3.0.21.dev1"
 
 IS_DEV = os.environ.get("ZEITERFASSUNG_DEV_MODE") == "1"
 if IS_DEV:
@@ -3142,6 +3142,10 @@ def _actual_minutes_for_day(user_id: int, iso_day: str) -> int:
                 """,
                 (user_id, iso_day),
             ).fetchall()
+            if not rows:
+                _ts = _get_user_team_settings(user_id)
+                if _ts["time_tracking_mode"] == "deviation":
+                    return _expected_minutes_for_day(user_id, iso_day)
             total = 0
             for r in rows:
                 try:
@@ -4395,6 +4399,10 @@ def _business_trip_section(day: str, trip, locked: bool = False) -> str:
 
 
 def _contouring_settings_card(user_id: int) -> str:
+    _ts = _get_user_team_settings(user_id)
+    if not _ts["kontierung_enabled"]:
+        return ('<div class="card"><h3 style="margin-top:0;">Kontierung</h3>'
+                '<p class="small" style="color:var(--mu);">Kontierung ist für dieses Team deaktiviert.</p></div>')
     ci = _get_contouring_info(user_id)
     today = datetime.date.today()
     default_start = datetime.date(today.year, today.month, 1).isoformat()
@@ -5841,7 +5849,7 @@ def _render_admin_absences_section(u=None) -> str:
             half = int(row["is_half_day"] or 0)
             cmt = (row["comment"] or "").strip()
             tname = row["type_name"]
-            disp_type = cmt if (tname == "Sonstige" and cmt) else tname
+            disp_type = cmt if (tname == "Sonstige" and cmt) else _absence_type_display_name(tname, sel_uid)
             days = _count_absence_workdays(sel_uid, df, dt, half)
             type_sums[disp_type] = type_sums.get(disp_type, 0.0) + days
             detail_rows += (
@@ -7318,6 +7326,47 @@ def _get_user_enabled_absence_type_ids(user_id: int) -> list[int]:
         return [r["id"] for r in rows]
     finally:
         db.close()
+
+
+def _get_user_team_settings(user_id: int) -> dict:
+    """Liefert die effektiven Team-Einstellungen eines Users. Bei
+    Mitgliedschaft in mehreren Teams: restriktivste Einstellung gewinnt
+    (deaktiviert schlägt aktiviert; 'deviation' nur wenn ALLE Teams
+    deviation sind — sonst 'daily' als sicherer Standard)."""
+    db = connect()
+    try:
+        rows = db.execute("""
+            SELECT t.flextag_label, t.time_tracking_mode,
+                   t.business_trips_enabled, t.kontierung_enabled
+            FROM teams t JOIN user_teams ut ON ut.team_id=t.id
+            WHERE ut.user_id=?
+        """, (user_id,)).fetchall()
+    finally:
+        db.close()
+    if not rows:
+        return {
+            "flextag_label": None, "time_tracking_mode": "daily",
+            "business_trips_enabled": True, "kontierung_enabled": True,
+        }
+    flextag_label = next((r["flextag_label"] for r in rows if r["flextag_label"]), None)
+    modes = {r["time_tracking_mode"] or "daily" for r in rows}
+    time_tracking_mode = "deviation" if modes == {"deviation"} else "daily"
+    business_trips_enabled = all(r["business_trips_enabled"] for r in rows)
+    kontierung_enabled = all(r["kontierung_enabled"] for r in rows)
+    return {
+        "flextag_label": flextag_label,
+        "time_tracking_mode": time_tracking_mode,
+        "business_trips_enabled": business_trips_enabled,
+        "kontierung_enabled": kontierung_enabled,
+    }
+
+
+def _absence_type_display_name(raw_name: str, user_id: int) -> str:
+    """Zeigt den Team-eigenen Flextag-Namen an, falls konfiguriert."""
+    if raw_name != "Flextag":
+        return raw_name
+    settings = _get_user_team_settings(user_id)
+    return settings["flextag_label"] or raw_name
 
 
 def _region_country_key(entries: list) -> str:

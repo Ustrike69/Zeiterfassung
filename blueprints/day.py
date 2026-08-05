@@ -22,7 +22,7 @@ def day_detail(day: str):
                       _get_weekend_exception, _is_day_locked, _is_holiday,
                       _is_weekend, _minutes_from_hhmm, _timepicker_datalist,
                       _date_input, _time_input,
-                      _business_trip_section)
+                      _business_trip_section, _get_user_team_settings, _get_day_blocks)
     bootstrap()
     u = current_user()
     if u and u.get("admin_only"):
@@ -56,6 +56,23 @@ def day_detail(day: str):
         (u["id"], day, day),
     ).fetchone()
     db.close()
+
+    _team_settings = _get_user_team_settings(u["id"])
+    _deviation_mode = _team_settings["time_tracking_mode"] == "deviation"
+    _prefill_blocks = []
+    if _deviation_mode and not blocks:
+        _expected = _get_day_blocks(u["id"], day)
+        if _expected:
+            _prefill_blocks = _expected
+    _deviation_hint = ""
+    if _deviation_mode:
+        _deviation_hint = (
+            '<p class="small" style="color:var(--mu);margin-bottom:8px;">'
+            'ℹ️ Dieses Team erfasst nur Abweichungen vom Einsatzplan. '
+            'Ohne Eintrag gelten automatisch die Sollzeiten. Bei einer '
+            'Abweichung bitte vollständig Kommen und Gehen erfassen.'
+            '</p>'
+        )
 
     total = 0
     for b in blocks:
@@ -264,6 +281,7 @@ def day_detail(day: str):
             <label style="font-size:11px;color:var(--mu);text-transform:uppercase;font-weight:600;display:block;margin-bottom:4px;">{t('day.time_in')}</label>
             <input class="tin" id="tin_add" name="time_in" type="time"
                    list="time_suggestions" required
+                   value="{_prefill_blocks[0]['time_from'] if _prefill_blocks else ''}"
                    style="width:120px;font-size:1.2rem;padding:6px 8px;border-radius:6px;">
           </div>
           <div style="padding-bottom:6px;color:var(--mu);">–</div>
@@ -271,6 +289,7 @@ def day_detail(day: str):
             <label style="font-size:11px;color:var(--mu);text-transform:uppercase;font-weight:600;display:block;margin-bottom:4px;">{t('day.time_out')}</label>
             <input id="tout_add" name="time_out" type="time"
                    list="time_suggestions" required
+                   value="{_prefill_blocks[0]['time_to'] if _prefill_blocks else ''}"
                    style="width:120px;font-size:1.2rem;padding:6px 8px;border-radius:6px;">
           </div>
         </div>
@@ -416,6 +435,7 @@ syncDayBemerkung(document.getElementById("day_type_sel"));
 
     {_exception_banner(day, is_blocked_day, exc_row, day_locked)}
     {_lock_notice}
+    {_deviation_hint}
 
     <!-- Zeitblöcke -->
     <style>

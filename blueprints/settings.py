@@ -27,7 +27,8 @@ def settings_view():
                       _normalize_schedule, _get_user_holiday_region, _get_webcal_url,
                       _get_start_balance_minutes, _available_languages, _fmt_minutes_signed,
                       _get_user_allowed_schedule_modes,
-                      _school_year_options, _dates_to_school_year_label)
+                      _school_year_options, _dates_to_school_year_label,
+                      _get_user_team_settings)
     bootstrap()
     u = current_user()
     sched = _get_user_schedule_current(u["id"])
@@ -323,6 +324,9 @@ def settings_view():
             f"<button class='btn primary' type='submit'>{t('settings.kont_enable_btn')}</button>"
             f"</form>"
         )
+
+    if not _get_user_team_settings(u["id"])["kontierung_enabled"]:
+        _kont_html = "<div style='color:var(--mu);'>Kontierung ist für dieses Team deaktiviert.</div>"
 
     # Berufsschule-Daten laden
     _voc_db = connect()

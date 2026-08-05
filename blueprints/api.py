@@ -14,8 +14,10 @@ api_bp = Blueprint("api", __name__)
 def api_contour():
     import re
     from flask import jsonify
-    from app import _get_contouring_info
+    from app import _get_contouring_info, _get_user_team_settings
     u = current_user()
+    if not _get_user_team_settings(u["id"])["kontierung_enabled"]:
+        return jsonify({"ok": False, "error": "Kontierung ist für dieses Team deaktiviert"}), 403
     ci = _get_contouring_info(u["id"])
     if not ci["enabled"]:
         return jsonify({"ok": False, "error": "Kontierung ist für diesen Account deaktiviert"}), 403
@@ -59,8 +61,10 @@ def api_contour_until():
     import re
     import datetime
     from flask import jsonify
-    from app import _get_contouring_info, _days_with_any_entry
+    from app import _get_contouring_info, _days_with_any_entry, _get_user_team_settings
     u = current_user()
+    if not _get_user_team_settings(u["id"])["kontierung_enabled"]:
+        return jsonify({"ok": False, "error": "Kontierung ist für dieses Team deaktiviert"}), 403
     ci = _get_contouring_info(u["id"])
     if not ci["enabled"]:
         return jsonify({"ok": False, "error": "Kontierung ist für diesen Account deaktiviert"}), 403
@@ -123,8 +127,10 @@ def api_contour_until():
 def api_contoured_days_route():
     import datetime
     from flask import jsonify
-    from app import _get_contouring_info, _get_contoured_days, _get_max_contoured_day
+    from app import _get_contouring_info, _get_contoured_days, _get_max_contoured_day, _get_user_team_settings
     u = current_user()
+    if not _get_user_team_settings(u["id"])["kontierung_enabled"]:
+        return jsonify({"ok": False, "error": "Kontierung ist für dieses Team deaktiviert"}), 403
     ci = _get_contouring_info(u["id"])
     if not ci["enabled"]:
         return jsonify({"ok": False, "error": "Kontierung ist für diesen Account deaktiviert"}), 403

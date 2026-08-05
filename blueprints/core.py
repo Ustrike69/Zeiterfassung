@@ -892,7 +892,7 @@ def _calc_retirement(user_id: int):
 @core_bp.get("/")
 @login_required
 def index():
-    from app import bootstrap, flash_html, layout, APP_VERSION, _calc_balance_end_at, _fmt_minutes_signed, _vacation_calc, _get_missing_entry_days, _get_contouring_info, _get_uncontoured_days, _get_max_contoured_day, _get_contoured_days, _absence_summary_for_period, _get_tracking_start, _calc_retirement, _fmt_date_de, FORM_ASSETS_JS, _feature_enabled, _user_has_team_plan
+    from app import bootstrap, flash_html, layout, APP_VERSION, _calc_balance_end_at, _fmt_minutes_signed, _vacation_calc, _get_missing_entry_days, _get_contouring_info, _get_uncontoured_days, _get_max_contoured_day, _get_contoured_days, _absence_summary_for_period, _get_tracking_start, _calc_retirement, _fmt_date_de, FORM_ASSETS_JS, _feature_enabled, _user_has_team_plan, _get_user_team_settings
     import datetime
     bootstrap()
     u = current_user()
@@ -1076,6 +1076,15 @@ def index():
         </a>
         '''
 
+    _trips_btn = ""
+    if _get_user_team_settings(u["id"])["business_trips_enabled"]:
+        _trips_btn = f'''
+        <a class="btn btn-lg" href="/business_trips"
+           style="flex:1;text-align:center;min-width:140px;">
+          {t("dashboard.business_trips")}
+        </a>
+        '''
+
     body = f'''
     {flash_html()}
 <style>
@@ -1092,10 +1101,7 @@ def index():
          style="flex:1;text-align:center;min-width:140px;">
         {t("dashboard.absences")}
       </a>
-      <a class="btn btn-lg" href="/business_trips"
-         style="flex:1;text-align:center;min-width:140px;">
-        {t("dashboard.business_trips")}
-      </a>
+      {_trips_btn}
       <a class="btn btn-lg" href="/calendar"
          style="flex:1;text-align:center;min-width:140px;">
         {t("dashboard.calendar")}

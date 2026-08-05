@@ -4545,6 +4545,34 @@ def _render_admin_teams_inline(teams, all_users, team_members, team_leads=None) 
                           onclick="document.getElementById('team_hr_{tid}_val').value=document.getElementById('team_hr_{tid}_r').value">{t('btn.save')}</button>
                 </div>
               </form>
+              <details style="margin-top:8px;">
+                <summary style="cursor:pointer;font-size:12px;color:var(--mu);">⚙️ Team-Einstellungen</summary>
+                <form method="post" action="/admin/teams" style="margin-top:8px;padding:10px;background:var(--bg);border-radius:6px;">
+                  <input type="hidden" name="action" value="settings">
+                  <input type="hidden" name="team_id" value="{tid}">
+                  <div style="margin-bottom:8px;">
+                    <label style="font-size:12px;color:var(--mu);">Flextag — eigener Name</label><br>
+                    <input type="text" name="flextag_label" value="{_html.escape(tm["flextag_label"] or "")}"
+                           placeholder="Flextag" style="width:100%;max-width:220px;">
+                  </div>
+                  <div style="margin-bottom:8px;">
+                    <label style="font-size:12px;color:var(--mu);">Zeiterfassungsmodus</label><br>
+                    <select name="time_tracking_mode">
+                      <option value="daily"{" selected" if tm["time_tracking_mode"] != "deviation" else ""}>Täglich erfassen</option>
+                      <option value="deviation"{" selected" if tm["time_tracking_mode"] == "deviation" else ""}>Nur Abweichungen vom Einsatzplan</option>
+                    </select>
+                  </div>
+                  <div style="margin-bottom:8px;">
+                    <label><input type="checkbox" name="business_trips_enabled" value="1"
+                           {"checked" if tm["business_trips_enabled"] else ""}> Dienstreisen aktiv</label>
+                  </div>
+                  <div style="margin-bottom:8px;">
+                    <label><input type="checkbox" name="kontierung_enabled" value="1"
+                           {"checked" if tm["kontierung_enabled"] else ""}> Kontierung aktiv</label>
+                  </div>
+                  <button class="btn btn-sm primary" type="submit">{t('btn.save')}</button>
+                </form>
+              </details>
             </div>
           </div>
         </div>"""
@@ -6256,7 +6284,7 @@ def admin_absences():
 @admin_bp.get("/admin/absences/export")
 @admin_required
 def admin_absences_export():
-    from app import bootstrap, _fmt_vac_days, _count_absence_workdays
+    from app import bootstrap, _fmt_vac_days, _count_absence_workdays, _absence_type_display_name
     bootstrap()
     today = datetime.date.today()
     year = today.year
@@ -6297,7 +6325,7 @@ def admin_absences_export():
             half = int(row["is_half_day"] or 0)
             cmt = (row["comment"] or "").strip()
             tname = row["type_name"]
-            disp_type = cmt if (tname == "Sonstige" and cmt) else tname
+            disp_type = cmt if (tname == "Sonstige" and cmt) else _absence_type_display_name(tname, uid)
             days = _count_absence_workdays(uid, df, dt, half)
             rows_out.append((name, df, dt, disp_type, _fmt_vac_days(days), cmt if tname != "Sonstige" else ""))
     db.close()
@@ -6472,6 +6500,23 @@ def admin_teams():
             )
             db.commit()
             add_flash(t("success.team_updated"), "success")
+        elif action == "settings":
+            tid = int(request.form.get("team_id", 0))
+            flextag_label = (request.form.get("flextag_label") or "").strip() or None
+            time_tracking_mode = request.form.get("time_tracking_mode", "daily")
+            if time_tracking_mode not in ("daily", "deviation"):
+                time_tracking_mode = "daily"
+            business_trips_enabled = 1 if request.form.get("business_trips_enabled") == "1" else 0
+            kontierung_enabled = 1 if request.form.get("kontierung_enabled") == "1" else 0
+            db.execute(
+                """UPDATE teams SET flextag_label=?, time_tracking_mode=?,
+                       business_trips_enabled=?, kontierung_enabled=?
+                   WHERE id=?""",
+                (flextag_label, time_tracking_mode, business_trips_enabled,
+                 kontierung_enabled, tid)
+            )
+            db.commit()
+            add_flash("Team-Einstellungen gespeichert.", "success")
         db.close()
         return redirect(url_for("admin.admin_home") + "#acc-teams")
 

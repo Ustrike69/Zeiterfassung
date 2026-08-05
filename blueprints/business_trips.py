@@ -12,11 +12,13 @@ business_trips_bp = Blueprint("business_trips", __name__)
 @business_trips_bp.post("/day/<day>/business_trip/save")
 @login_required
 def day_business_trip_save(day: str):
-    from app import bootstrap, add_flash, _is_day_locked, _parse_date_input, _before_start_date, _round_to_15
+    from app import bootstrap, add_flash, _is_day_locked, _parse_date_input, _before_start_date, _round_to_15, _get_user_team_settings
     import re
     from flask import abort
     bootstrap()
     u = current_user()
+    if not _get_user_team_settings(u["id"])["business_trips_enabled"]:
+        abort(403)
     day = str(day).strip()[:10]
     if not re.match(r"^\d{4}-\d{2}-\d{2}$", day):
         abort(400)
@@ -83,9 +85,12 @@ def day_business_trip_save(day: str):
 @business_trips_bp.post("/day/<day>/business_trip/delete")
 @login_required
 def day_business_trip_delete(day: str):
-    from app import bootstrap, add_flash, _is_day_locked
+    from app import bootstrap, add_flash, _is_day_locked, _get_user_team_settings
+    from flask import abort
     bootstrap()
     u = current_user()
+    if not _get_user_team_settings(u["id"])["business_trips_enabled"]:
+        abort(403)
     day = str(day).strip()[:10]
     if _is_day_locked(u["id"], day):
         add_flash(t("flash.error.period_locked"), "error")
@@ -105,13 +110,15 @@ def day_business_trip_delete(day: str):
 @business_trips_bp.get("/business_trips")
 @login_required
 def business_trips_list():
-    from app import bootstrap, layout, flash_html, FORM_ASSETS_JS, _date_input, _time_input, _get_tracking_start, _fmt_date_de, _timepicker_datalist, APP_VERSION
-    from flask import render_template_string
+    from app import bootstrap, layout, flash_html, FORM_ASSETS_JS, _date_input, _time_input, _get_tracking_start, _fmt_date_de, _timepicker_datalist, _get_user_team_settings, APP_VERSION
+    from flask import render_template_string, abort
     import datetime
     bootstrap()
     u = current_user()
     if u and u.get("admin_only"):
         return redirect("/admin")
+    if not _get_user_team_settings(u["id"])["business_trips_enabled"]:
+        abort(403)
     today = datetime.date.today()
     year = int(request.args.get("y") or today.year)
     show_form = request.args.get("new") == "1"
@@ -252,10 +259,13 @@ def business_trips_list():
 @business_trips_bp.post("/business_trips/add")
 @login_required
 def business_trips_add():
-    from app import bootstrap, add_flash, _parse_date_input, _is_range_locked, _before_start_date, _round_to_15
+    from app import bootstrap, add_flash, _parse_date_input, _is_range_locked, _before_start_date, _round_to_15, _get_user_team_settings
+    from flask import abort
     import datetime
     bootstrap()
     u = current_user()
+    if not _get_user_team_settings(u["id"])["business_trips_enabled"]:
+        abort(403)
     year = (request.form.get("y") or str(datetime.date.today().year)).strip()
     destination = (request.form.get("destination") or "").strip()
     if not destination:
@@ -308,10 +318,13 @@ def business_trips_add():
 @business_trips_bp.post("/business_trips/delete")
 @login_required
 def business_trips_delete():
-    from app import bootstrap, add_flash, _is_range_locked
+    from app import bootstrap, add_flash, _is_range_locked, _get_user_team_settings
+    from flask import abort
     import datetime
     bootstrap()
     u = current_user()
+    if not _get_user_team_settings(u["id"])["business_trips_enabled"]:
+        abort(403)
     trip_id = (request.form.get("trip_id") or "").strip()
     year = (request.form.get("y") or str(datetime.date.today().year)).strip()
     if trip_id:

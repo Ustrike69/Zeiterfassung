@@ -12,7 +12,7 @@ absences_bp = Blueprint("absences", __name__)
 @absences_bp.get("/absences")
 @login_required
 def absences_list():
-    from app import bootstrap, layout, flash_html, FORM_ASSETS_JS, _date_input, _get_tracking_start, APP_VERSION
+    from app import bootstrap, layout, flash_html, FORM_ASSETS_JS, _date_input, _get_tracking_start, _absence_type_display_name, APP_VERSION
     from flask import render_template_string
     import datetime
     import html as _html
@@ -77,7 +77,7 @@ def absences_list():
         _is_pending = _apst == "pending"
         trs += f"""
         <tr>
-          <td><span style='display:inline-block;width:10px;height:10px;background:{color};border-radius:2px;margin-right:6px;'></span>{a["type_name"]}</td>
+          <td><span style='display:inline-block;width:10px;height:10px;background:{color};border-radius:2px;margin-right:6px;'></span>{_absence_type_display_name(a["type_name"], u["id"])}</td>
           <td>{_fmt_iso(a["date_from"])}</td>
           <td>{_fmt_iso(a["date_to"])}</td>
           <td>{scope}</td>
@@ -120,7 +120,7 @@ def absences_list():
 @absences_bp.get("/absences/new")
 @login_required
 def absences_new():
-    from app import bootstrap, layout, flash_html, FORM_ASSETS_JS, _date_input, _get_user_enabled_absence_type_ids, APP_VERSION
+    from app import bootstrap, layout, flash_html, FORM_ASSETS_JS, _date_input, _get_user_enabled_absence_type_ids, _absence_type_display_name, APP_VERSION
     from flask import render_template_string
     bootstrap()
     u = current_user()
@@ -133,7 +133,10 @@ def absences_new():
     ).fetchall()
     db.close()
 
-    options = "".join([f'<option value="{t["id"]}">{t["name"]}</option>' for t in types])
+    options = "".join([
+        f'<option value="{tp["id"]}">{_absence_type_display_name(tp["name"], u["id"])}</option>'
+        for tp in types
+    ])
     sonstige_id = next((t["id"] for t in types if t["name"] == "Sonstige"), 0)
 
     body = f"""
@@ -338,7 +341,7 @@ def absences_new_post():
 @absences_bp.get("/absences/<int:absence_id>/edit")
 @login_required
 def absences_edit(absence_id: int):
-    from app import bootstrap, layout, flash_html, FORM_ASSETS_JS, _date_input, _get_user_enabled_absence_type_ids, APP_VERSION
+    from app import bootstrap, layout, flash_html, FORM_ASSETS_JS, _date_input, _get_user_enabled_absence_type_ids, _absence_type_display_name, APP_VERSION
     from flask import render_template_string, abort
     import html as _html
     bootstrap()
@@ -363,7 +366,7 @@ def absences_edit(absence_id: int):
     options = ""
     for typ in types:
         sel = "selected" if typ["id"] == row["type_id"] else ""
-        options += f'<option value="{typ["id"]}" {sel}>{typ["name"]}</option>'
+        options += f'<option value="{typ["id"]}" {sel}>{_absence_type_display_name(typ["name"], u["id"])}</option>'
 
     sonstige_id = next((typ["id"] for typ in types if typ["name"] == "Sonstige"), 0)
     current_type_name = next((typ["name"] for typ in types if typ["id"] == row["type_id"]), "")

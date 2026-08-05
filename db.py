@@ -789,6 +789,17 @@ def init_db():
             "ALTER TABLE staffing_plans ADD COLUMN auto_derive INTEGER DEFAULT 0"
         )
 
+    # v3.0.21.dev1 – Team-Einstellungen (Flextag-Name, Zeiterfassungsmodus,
+    # Dienstreisen/Kontierung abschaltbar)
+    for col, defn in [
+        ("flextag_label", "TEXT DEFAULT NULL"),
+        ("time_tracking_mode", "TEXT DEFAULT 'daily'"),
+        ("business_trips_enabled", "INTEGER DEFAULT 1"),
+        ("kontierung_enabled", "INTEGER DEFAULT 1"),
+    ]:
+        if not _col_exists(db, "teams", col):
+            db.execute(f"ALTER TABLE teams ADD COLUMN {col} {defn}")
+
     db.commit()
     db.close()
 
