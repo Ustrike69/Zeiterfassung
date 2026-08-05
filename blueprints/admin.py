@@ -12,7 +12,7 @@ import html as _html
 import re
 _re = re
 from db import connect
-from auth import login_required, admin_required, sysadmin_required, current_user, timemanager_required, staffing_assign_required, is_sysadmin, is_timemanager, is_team_admin, set_active, set_admin_role, set_password, set_must_change_password, unlock_account, create_user
+from auth import login_required, admin_required, sysadmin_required, current_user, timemanager_required, staffing_assign_required, team_admin_required, is_sysadmin, is_timemanager, is_team_admin, set_active, set_admin_role, set_password, set_must_change_password, unlock_account, create_user
 from calendar_seed import ALL_REGIONS, REGION_GROUPS
 from translations import t
 
@@ -2847,7 +2847,7 @@ document.addEventListener('DOMContentLoaded',function(){{
       </button>
       <div class="acc-body" id="acc-teams-body">
         <div class="acc-inner">
-          {_render_admin_teams_inline(teams, _all_active_users, team_members, team_leads)}
+          {_render_admin_teams_inline(teams, _all_active_users, team_members, team_leads, u)}
         </div>
       </div>
     </div>"""
@@ -6591,14 +6591,26 @@ def admin_team_wizard():
             color = (request.form.get("color") or "#4a9eff").strip()
             fixed_only = request.form.get("fixed_schedule_only") == "1"
             auto_staffing = request.form.get("auto_staffing") == "1"
+            flextag_label = (request.form.get("flextag_label") or "").strip() or None
+            time_tracking_mode = request.form.get("time_tracking_mode", "daily")
+            if time_tracking_mode not in ("daily", "deviation"):
+                time_tracking_mode = "daily"
+            business_trips_enabled = 1 if request.form.get("business_trips_enabled") == "1" else 0
+            kontierung_enabled = 1 if request.form.get("kontierung_enabled") == "1" else 0
+            default_language = (request.form.get("default_language") or "").strip() or None
+            if default_language not in (None, "de", "en"):
+                default_language = None
             if not name:
                 add_flash("Bitte einen Team-Namen angeben.", "error")
                 db.close()
                 return redirect("/admin/teams/wizard?step=1")
             allowed_modes = "daily" if fixed_only else None
             cur = db.execute(
-                "INSERT INTO teams (name, description, color, allowed_schedule_modes) VALUES (?,?,?,?)",
-                (name, desc, color, allowed_modes)
+                "INSERT INTO teams (name, description, color, allowed_schedule_modes, "
+                "flextag_label, time_tracking_mode, business_trips_enabled, "
+                "kontierung_enabled, default_language) VALUES (?,?,?,?,?,?,?,?,?)",
+                (name, desc, color, allowed_modes, flextag_label, time_tracking_mode,
+                 business_trips_enabled, kontierung_enabled, default_language)
             )
             new_team_id = cur.lastrowid
             if auto_staffing:
@@ -6654,6 +6666,36 @@ def admin_team_wizard():
                 keine manuelle Zuordnung von Mitarbeitern zu Zeitfenstern nötig.
                 Voraussetzung: „Nur feste Arbeitszeiten" oben aktiviert.
               </p>
+            </div>
+            <div style="margin:12px 0;padding:10px;background:var(--bg);border-radius:6px;">
+              <div style="font-size:12px;font-weight:600;color:var(--mu);margin-bottom:8px;">
+                Team-Einstellungen (optional)
+              </div>
+              <div style="margin-bottom:8px;">
+                <label style="font-size:12px;color:var(--mu);">Flextag — eigener Name</label><br>
+                <input type="text" name="flextag_label" placeholder="Flextag" style="width:100%;max-width:220px;">
+              </div>
+              <div style="margin-bottom:8px;">
+                <label style="font-size:12px;color:var(--mu);">Zeiterfassungsmodus</label><br>
+                <select name="time_tracking_mode">
+                  <option value="daily" selected>Täglich erfassen</option>
+                  <option value="deviation">Nur Abweichungen vom Einsatzplan</option>
+                </select>
+              </div>
+              <div style="margin-bottom:8px;">
+                <label><input type="checkbox" name="business_trips_enabled" value="1" checked> Dienstreisen aktiv</label>
+              </div>
+              <div style="margin-bottom:8px;">
+                <label><input type="checkbox" name="kontierung_enabled" value="1" checked> Kontierung aktiv</label>
+              </div>
+              <div>
+                <label style="font-size:12px;color:var(--mu);">Standard-Sprache</label><br>
+                <select name="default_language">
+                  <option value="">— Keine Vorgabe —</option>
+                  <option value="de">Deutsch</option>
+                  <option value="en">English</option>
+                </select>
+              </div>
             </div>
             <div style="margin-top:16px;display:flex;gap:8px;">
               <button class="btn primary" type="submit">Weiter →</button>
@@ -6901,6 +6943,112 @@ def admin_team_wizard():
     </div>
     """
     return render_template_string(layout("Team-Wizard – Fertig", body, u, APP_VERSION))
+
+
+def _team_settings_wizard_allowed(u: dict, team_id: int) -> bool:
+    """sysadmin: uneingeschraenkt. team_admin: nur fuer das/die eigene(n)
+    Team(s), geprueft ueber team_restriction (Komma-Liste von Team-IDs)."""
+    if u.get("admin_role") == "sysadmin":
+        return True
+    if u.get("admin_role") == "team_admin":
+        _restriction = u.get("team_restriction") or ""
+        _ids = {int(x) for x in _restriction.split(",") if x.strip().isdigit()}
+        return team_id in _ids
+    return False
+
+
+@admin_bp.route("/admin/teams/settings-wizard", methods=["GET", "POST"])
+@team_admin_required
+def admin_team_settings_wizard():
+    from app import bootstrap, flash_html, layout, APP_VERSION, add_flash
+    bootstrap()
+    u = current_user()
+
+    team_id = request.args.get("team_id", type=int)
+    db = connect()
+
+    # team_admin: eigenes Team automatisch vorauswählen falls nicht angegeben
+    if not team_id and u.get("admin_role") == "team_admin":
+        _restriction = u.get("team_restriction") or ""
+        _ids = [x for x in _restriction.split(",") if x.strip().isdigit()]
+        if _ids:
+            team_id = int(_ids[0])
+
+    if not team_id or not _team_settings_wizard_allowed(u, team_id):
+        db.close()
+        abort(403)
+
+    team = db.execute("SELECT * FROM teams WHERE id=?", (team_id,)).fetchone()
+    if not team:
+        db.close()
+        abort(404)
+
+    if request.method == "POST":
+        flextag_label = (request.form.get("flextag_label") or "").strip() or None
+        time_tracking_mode = request.form.get("time_tracking_mode", "daily")
+        if time_tracking_mode not in ("daily", "deviation"):
+            time_tracking_mode = "daily"
+        business_trips_enabled = 1 if request.form.get("business_trips_enabled") == "1" else 0
+        kontierung_enabled = 1 if request.form.get("kontierung_enabled") == "1" else 0
+        default_language = (request.form.get("default_language") or "").strip() or None
+        if default_language not in (None, "de", "en"):
+            default_language = None
+        db.execute("""
+            UPDATE teams SET flextag_label=?, time_tracking_mode=?,
+                   business_trips_enabled=?, kontierung_enabled=?,
+                   default_language=?
+            WHERE id=?
+        """, (flextag_label, time_tracking_mode, business_trips_enabled,
+              kontierung_enabled, default_language, team_id))
+        db.commit()
+        db.close()
+        add_flash("Team-Einstellungen gespeichert.", "success")
+        return redirect(url_for("admin.admin_home") + "#acc-teams")
+
+    db.close()
+    body = f"""
+    {flash_html()}
+    <div class="card" style="max-width:500px;">
+      <h3 style="margin-top:0;">⚙️ Team-Einstellungswizard — {_html.escape(team["name"])}</h3>
+      <p class="small" style="color:var(--mu);">
+        Passe die Einstellungen für dieses Team an. Es wird kein neues
+        Team angelegt.
+      </p>
+      <form method="post" action="/admin/teams/settings-wizard?team_id={team_id}">
+        <div style="margin-bottom:12px;">
+          <label style="font-size:12px;color:var(--mu);">Flextag — eigener Name</label><br>
+          <input type="text" name="flextag_label" value="{_html.escape(team['flextag_label'] or '')}"
+                 placeholder="Flextag" style="width:100%;">
+        </div>
+        <div style="margin-bottom:12px;">
+          <label style="font-size:12px;color:var(--mu);">Zeiterfassungsmodus</label><br>
+          <select name="time_tracking_mode" style="width:100%;">
+            <option value="daily"{' selected' if team['time_tracking_mode']!='deviation' else ''}>Täglich erfassen</option>
+            <option value="deviation"{' selected' if team['time_tracking_mode']=='deviation' else ''}>Nur Abweichungen vom Einsatzplan</option>
+          </select>
+        </div>
+        <div style="margin-bottom:12px;">
+          <label><input type="checkbox" name="business_trips_enabled" value="1"
+                 {"checked" if team["business_trips_enabled"] else ""}> Dienstreisen aktiv</label>
+        </div>
+        <div style="margin-bottom:12px;">
+          <label><input type="checkbox" name="kontierung_enabled" value="1"
+                 {"checked" if team["kontierung_enabled"] else ""}> Kontierung aktiv</label>
+        </div>
+        <div style="margin-bottom:16px;">
+          <label style="font-size:12px;color:var(--mu);">Standard-Sprache</label><br>
+          <select name="default_language" style="width:100%;">
+            <option value=""{' selected' if not team['default_language'] else ''}>— Keine Vorgabe —</option>
+            <option value="de"{' selected' if team['default_language']=='de' else ''}>Deutsch</option>
+            <option value="en"{' selected' if team['default_language']=='en' else ''}>English</option>
+          </select>
+        </div>
+        <button class="btn primary" type="submit">Speichern</button>
+        <a class="btn" href="/admin#acc-teams">Abbrechen</a>
+      </form>
+    </div>
+    """
+    return render_template_string(layout("Team-Einstellungswizard", body, u, APP_VERSION))
 
 
 _MONTH_NAMES = ["", "Januar", "Februar", "März", "April", "Mai", "Juni",

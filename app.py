@@ -37,7 +37,7 @@ from blueprints.dev import dev_bp
 from blueprints.my_schedule import my_schedule_bp
 
 
-APP_VERSION = "v3.0.22.dev1"
+APP_VERSION = "v3.0.23.dev1"
 
 IS_DEV = os.environ.get("ZEITERFASSUNG_DEV_MODE") == "1"
 if IS_DEV:
@@ -6197,7 +6197,7 @@ def _render_admin_teams(teams, all_users, team_members) -> str:
     </script>"""
 
 
-def _render_admin_teams_inline(teams, all_users, team_members, team_leads=None) -> str:
+def _render_admin_teams_inline(teams, all_users, team_members, team_leads=None, u=None) -> str:
     team_leads = team_leads or {}
     team_rows = ""
     for tm in teams:
@@ -6334,8 +6334,9 @@ def _render_admin_teams_inline(teams, all_users, team_members, team_leads=None) 
           </div>
         </div>"""
 
-    return f"""
-      <!-- Team-Wizard -->
+    _is_sysadmin_u = u and u.get("admin_role") == "sysadmin"
+    if _is_sysadmin_u:
+        _team_wizard_card_html = f'''
       <div style="background:var(--ca);border:1px solid var(--br);border-radius:10px;
                   padding:16px;margin-bottom:1rem;display:flex;align-items:center;
                   justify-content:space-between;gap:12px;flex-wrap:wrap;">
@@ -6348,6 +6349,28 @@ def _render_admin_teams_inline(teams, all_users, team_members, team_leads=None) 
         </div>
         <a class="btn primary btn-sm" href="/admin/teams/wizard?step=1">Wizard starten →</a>
       </div>
+        '''
+    elif u and u.get("admin_role") == "team_admin":
+        _team_wizard_card_html = f'''
+      <div style="background:var(--ca);border:1px solid var(--br);border-radius:10px;
+                  padding:16px;margin-bottom:1rem;display:flex;align-items:center;
+                  justify-content:space-between;gap:12px;flex-wrap:wrap;">
+        <div>
+          <strong>⚙️ Team-Einstellungswizard</strong>
+          <p class="small" style="color:var(--mu);margin:4px 0 0;">
+            Passe die Einstellungen deines Teams an (Flextag-Name,
+            Zeiterfassungsmodus, Dienstreisen, Kontierung, Sprache).
+          </p>
+        </div>
+        <a class="btn primary btn-sm" href="/admin/teams/settings-wizard">Einstellungen öffnen →</a>
+      </div>
+        '''
+    else:
+        _team_wizard_card_html = ""
+
+    return f"""
+      <!-- Team-Wizard -->
+      {_team_wizard_card_html}
       <!-- Neues Team (manuell) -->
       <div style="background:var(--ca);border:1px solid var(--br);border-radius:10px;
                   padding:16px;margin-bottom:1.5rem;">
