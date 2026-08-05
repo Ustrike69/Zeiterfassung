@@ -760,10 +760,10 @@ function wizValidate(e){{
       </div>
     </div>
 
-    <!-- 4. Gleitzeitkonto -->
+    <!-- 4. Stundensaldo -->
     <div class="acc">
       <button class="acc-hdr" type="button" onclick="accToggle('acc-gleit')">
-        <span>⏱ Gleitzeitkonto</span><span class="acc-arr">▼</span>
+        <span>⏱ Stundensaldo</span><span class="acc-arr">▼</span>
       </button>
       <div class="acc-body" id="acc-gleit">
         <div class="acc-inner">

@@ -178,7 +178,7 @@ def onboarding():
           <form method="post" action="/onboarding?step=0" style="display:flex;flex-direction:column;gap:12px;max-width:420px;margin-top:14px;">
             <label style="font-weight:400;display:flex;align-items:flex-start;gap:10px;padding:12px;border:1px solid var(--bd);border-radius:var(--rs);cursor:pointer;">
               <input type="radio" name="admin_only" value="0" {"checked" if cur_ao == 0 else ""} style="margin-top:3px;width:auto;">
-              <span><b>Ich erfasse meine Arbeitszeiten</b><br><span class="small" style="color:var(--mu);">Zugriff auf Zeiterfassung, Kalender und Gleitzeitkonto.</span></span>
+              <span><b>Ich erfasse meine Arbeitszeiten</b><br><span class="small" style="color:var(--mu);">Zugriff auf Zeiterfassung, Kalender und Stundensaldo.</span></span>
             </label>
             <label style="font-weight:400;display:flex;align-items:flex-start;gap:10px;padding:12px;border:1px solid var(--bd);border-radius:var(--rs);cursor:pointer;">
               <input type="radio" name="admin_only" value="1" {"checked" if cur_ao == 1 else ""} style="margin-top:3px;width:auto;">
@@ -1234,7 +1234,7 @@ def help_page():
           <div class="help-entry">
             <b>🔧 Rollen: Systemadmin &amp; Zeitmanager</b>
             <p><b>Systemadmin</b> hat vollen Zugriff auf beide Admin-Bereiche. Kann Benutzer anlegen, löschen und Rollen vergeben. Zugriff auf Maileinstellungen, Bot, Backup, Update und Erscheinungsbild.</p>
-            <p><b>Zeitmanager</b> hat Zugriff auf den Bereich <em>Benutzerübersichten</em>: Urlaubsübersicht, Abwesenheiten, Gleitzeitkonto, Zeitschemas, Urlaubsübertrag-Ausnahmen. Kann Identität normaler Nutzer annehmen (👤 Identität-Schaltfläche). Kein Zugriff auf Systemeinstellungen.</p>
+            <p><b>Zeitmanager</b> hat Zugriff auf den Bereich <em>Benutzerübersichten</em>: Urlaubsübersicht, Abwesenheiten, Stundensaldo, Zeitschemas, Urlaubsübertrag-Ausnahmen. Kann Identität normaler Nutzer annehmen (👤 Identität-Schaltfläche). Kein Zugriff auf Systemeinstellungen.</p>
             <p>Rollenvergabe: <em>Admin → Benutzerübersichten → Benutzer bearbeiten → Rolle</em> (nur Systemadmin). Beim Anlegen eines neuen Nutzers kann die Rolle direkt im Formular gewählt werden.</p>
           </div>
           <div class="help-entry">
@@ -1298,8 +1298,8 @@ def help_page():
             <p>Gesperrte Perioden einsehen und entsperren unter <em>Admin → Benutzerübersichten → Abschlüsse</em>.</p>
           </div>
           <div class="help-entry">
-            <b>Gleitzeitkonto Übersicht &amp; Limits</b>
-            <p>Unter <em>Admin → Benutzerübersichten → Gleitzeitkonto</em> werden aktuelle Salden aller User angezeigt. Individuell können Plus- und Minus-Limits in Stunden sowie Benachrichtigungs-E-Mails konfiguriert werden.</p>
+            <b>Stundensaldo Übersicht &amp; Limits</b>
+            <p>Unter <em>Admin → Benutzerübersichten → Stundensaldo</em> werden aktuelle Salden aller User angezeigt. Individuell können Plus- und Minus-Limits in Stunden sowie Benachrichtigungs-E-Mails konfiguriert werden.</p>
             <p>Intervalle: <b>Einmalig</b> (nur beim ersten Überschreiten), <b>Täglich</b>, <b>Wöchentlich</b>. Benachrichtigt wird der User selbst (E-Mail) und optional ein Vorgesetzter.</p>
           </div>
           <div class="help-entry">
@@ -1380,7 +1380,7 @@ function filterHelp(q){{
   <div class="acc-body">
     <div class="acc-inner">
       <div class="help-entry">
-        <b>Gleitzeitkonto-Widget</b>
+        <b>Stundensaldo-Widget</b>
         <p>Zeigt den aktuellen Gleitzeitsaldo: <b style="color:#16a34a;">grün</b> = Plusstunden, <b style="color:#dc2626;">rot</b> = Minusstunden. Der Saldo berechnet sich als Summe aller (Ist − Soll)-Tage seit Arbeitsbeginn im laufenden Jahr plus dem eingetragenen Startsaldo.</p>
       </div>
       <div class="help-entry">
@@ -1421,7 +1421,7 @@ function filterHelp(q){{
       </div>
       <div class="help-entry">
         <b>Zeitblock erfassen</b>
-        <p>In der Tagesansicht: <em>Kommen</em> (Beginn), <em>Gehen</em> (Ende) und optionale <em>Pause</em> in Minuten eintragen. Mehrere Blöcke pro Tag möglich (z.B. Kernzeit + Überstunden). Jeder Block wird separat gespeichert und im Gleitzeitkonto summiert.</p>
+        <p>In der Tagesansicht: <em>Kommen</em> (Beginn), <em>Gehen</em> (Ende) und optionale <em>Pause</em> in Minuten eintragen. Mehrere Blöcke pro Tag möglich (z.B. Kernzeit + Überstunden). Jeder Block wird separat gespeichert und im Stundensaldo summiert.</p>
         <div class="info-box">ℹ️ Zeiten werden in <b>15-Minuten-Schritten</b> erfasst. Eingaben werden auf den nächsten Viertelstundenwert gerundet.</div>
       </div>
       <div class="help-entry">
@@ -1473,10 +1473,10 @@ function filterHelp(q){{
   </div>
 </div>
 
-<!-- 4. Gleitzeitkonto -->
+<!-- 4. Stundensaldo -->
 <div class="acc help-acc">
   <button class="acc-hdr" type="button" onclick="haccToggle(this)">
-    <span>📊 Gleitzeitkonto</span><span class="acc-arr">▼</span>
+    <span>📊 Stundensaldo</span><span class="acc-arr">▼</span>
   </button>
   <div class="acc-body">
     <div class="acc-inner">
@@ -1495,12 +1495,12 @@ function filterHelp(q){{
       </div>
       <div class="help-entry">
         <b>Flextag-Abzug</b>
-        <p>An einem Flextag ist das Soll = 0. Dennoch wird die <em>eigentlich geplante</em> Sollzeit vom Gleitzeitkonto abgezogen – der Flextag „verbraucht" Gleitzeit. Dadurch ist ein Flextag wirtschaftlich äquivalent zu einem Urlaubstag, belastet aber das Urlaubskonto nicht.</p>
+        <p>An einem Flextag ist das Soll = 0. Dennoch wird die <em>eigentlich geplante</em> Sollzeit vom Stundensaldo abgezogen – der Flextag „verbraucht" Gleitzeit. Dadurch ist ein Flextag wirtschaftlich äquivalent zu einem Urlaubstag, belastet aber das Urlaubskonto nicht.</p>
       </div>
       <div class="help-entry">
         <b>Manuelle Korrekturen</b>
-        <p>Zeitmanager können manuelle Gutschriften oder Abzüge anlegen – z.B. für Überstunden-Auszahlungen oder Korrekturbuchungen. Korrekturen erscheinen als eigene Zeile in der Gleitzeitkonto-Ansicht und fließen in den Saldo ein.</p>
-        <p>Anlegen unter <em>Admin → Benutzerübersichten → Gleitzeitkonto → Korrekturen</em>. Jede Korrektur hat Datum, Betrag in Minuten und einen Freitext-Grund.</p>
+        <p>Zeitmanager können manuelle Gutschriften oder Abzüge anlegen – z.B. für Überstunden-Auszahlungen oder Korrekturbuchungen. Korrekturen erscheinen als eigene Zeile in der Stundensaldo-Ansicht und fließen in den Saldo ein.</p>
+        <p>Anlegen unter <em>Admin → Benutzerübersichten → Stundensaldo → Korrekturen</em>. Jede Korrektur hat Datum, Betrag in Minuten und einen Freitext-Grund.</p>
       </div>
       <div class="help-entry">
         <b>Bericht als RTF-Datei</b>
@@ -1528,7 +1528,7 @@ function filterHelp(q){{
       </div>
       <div class="help-entry">
         <b>Flextag</b>
-        <p>Freizeit aus dem Gleitzeitkonto. Soll = 0, aber die <em>eigentlich geplante</em> Arbeitszeit wird vom Gleitzeitkonto abgezogen. Kein Urlaubsverbrauch.</p>
+        <p>Freizeit aus dem Stundensaldo. Soll = 0, aber die <em>eigentlich geplante</em> Arbeitszeit wird vom Stundensaldo abgezogen. Kein Urlaubsverbrauch.</p>
         <div class="info-box">ℹ️ Flextag im Telegram-Bot: <code>/als ich</code> → Eingabe "Am 15.5. Flextag"</div>
       </div>
       <div class="help-entry">
@@ -1590,8 +1590,8 @@ function filterHelp(q){{
         <p>Genehmiger sehen unter <em>/approvals</em> alle offenen Anträge sowie vergangene Entscheidungen. Bei Klick auf einen Antrag ist der Team-Kalender sichtbar – inklusive Überschneidungswarnung wenn andere Teammitglieder im gleichen Zeitraum abwesend sind.</p>
       </div>
       <div class="help-entry">
-        <b>Auswirkung auf Gleitzeitkonto</b>
-        <p><b>Pending</b>-Abwesenheiten werden im Gleitzeitkonto <em>nicht</em> berücksichtigt. Erst nach Genehmigung ist die Abwesenheit wirksam und reduziert das Soll.</p>
+        <b>Auswirkung auf Stundensaldo</b>
+        <p><b>Pending</b>-Abwesenheiten werden im Stundensaldo <em>nicht</em> berücksichtigt. Erst nach Genehmigung ist die Abwesenheit wirksam und reduziert das Soll.</p>
         <div class="warn-box">⚠️ Abgelehnte oder ausstehende Abwesenheiten zählen nicht als Urlaubsverbrauch und beeinflussen den Saldo nicht.</div>
       </div>
       <div class="help-entry">
@@ -1670,7 +1670,7 @@ function filterHelp(q){{
       </div>
       <div class="help-entry">
         <b>Darstellung im Kalender</b>
-        <p>Tage mit Dienstreise werden mit einem ✈-Symbol markiert. Im Gleitzeitkonto-Bericht erscheint das Ziel in der Zeitspalte.</p>
+        <p>Tage mit Dienstreise werden mit einem ✈-Symbol markiert. Im Stundensaldo-Bericht erscheint das Ziel in der Zeitspalte.</p>
       </div>
     </div>
   </div>
@@ -1838,10 +1838,10 @@ function filterHelp(q){{
           <li><code>/kontierung</code> — unkontierte Tage und letzter Kontierungsstand</li>
           <li><code>/abwesenheiten</code> — Abwesenheitsliste aktuelles Jahr</li>
           <li><code>/abwesenheiten 2025</code> — Abwesenheitsliste für bestimmtes Jahr</li>
-          <li><code>/bericht</code> — Gleitzeitkonto aktueller Monat (kurz: Textnachricht, lang: RTF-Datei)</li>
-          <li><code>/bericht jahr</code> — Gleitzeitkonto ganzes Jahr als RTF</li>
-          <li><code>/bericht 5</code> — Gleitzeitkonto Mai (beliebiger Monat 1–12)</li>
-          <li><code>/bericht 5 2025</code> — Gleitzeitkonto Mai 2025</li>
+          <li><code>/bericht</code> — Stundensaldo aktueller Monat (kurz: Textnachricht, lang: RTF-Datei)</li>
+          <li><code>/bericht jahr</code> — Stundensaldo ganzes Jahr als RTF</li>
+          <li><code>/bericht 5</code> — Stundensaldo Mai (beliebiger Monat 1–12)</li>
+          <li><code>/bericht 5 2025</code> — Stundensaldo Mai 2025</li>
           <li><code>/user</code> — aktuell aktiver Benutzer (relevant für Admins)</li>
         </ul>
       </div>

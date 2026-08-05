@@ -1,5 +1,5 @@
 """
-Blueprint: Gleitzeitkonto und Salden.
+Blueprint: Stundensaldo und Salden.
 """
 from flask import Blueprint, request, redirect, url_for, render_template_string, Response
 from db import connect
@@ -517,7 +517,7 @@ def balance_view():
     <div class="bal-desk">
     <div class="card">
       <div style="display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap;">
-        <h3 style="margin:0;">Gleitzeitkonto</h3>
+        <h3 style="margin:0;">Stundensaldo</h3>
         <div class="small">{period_label}</div>
       </div>
 
@@ -543,7 +543,7 @@ def balance_view():
 
       <hr>
 
-      <p class="small">Delta = Ist − Soll. Wochenenden, Feiertage und Abwesenheitstage zählen als Soll = 0. Flextage werden zusätzlich vom Gleitzeitkonto abgezogen.</p>
+      <p class="small">Delta = Ist − Soll. Wochenenden, Feiertage und Abwesenheitstage zählen als Soll = 0. Flextage werden zusätzlich vom Stundensaldo abgezogen.</p>
       <table style="border-collapse:collapse;width:100%;">
         <thead>
           <tr>

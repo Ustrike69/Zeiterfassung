@@ -37,7 +37,7 @@ from blueprints.dev import dev_bp
 from blueprints.my_schedule import my_schedule_bp
 
 
-APP_VERSION = "v3.0.21.dev2"
+APP_VERSION = "v3.0.21.dev3"
 
 IS_DEV = os.environ.get("ZEITERFASSUNG_DEV_MODE") == "1"
 if IS_DEV:
@@ -3119,7 +3119,7 @@ def _calc_retirement(user_id: int):
 
 
 # -------------------------
-# Gleitzeitkonto / Saldo
+# Stundensaldo / Saldo
 # -------------------------
 
 def _actual_minutes_for_day(user_id: int, iso_day: str) -> int:
@@ -3232,7 +3232,7 @@ def _render_absence_summary_card(user_id: int, start_iso: str, end_iso: str) -> 
 
     def _sonstige_line(remark: str, n: int) -> str:
         label = remark if remark else "Sonstige (ohne Bemerkung)"
-        suffix = " <span class='small' style='color:var(--ac);'>(vom Gleitzeitkonto)</span>" if remark.lower() == "flextag" else ""
+        suffix = " <span class='small' style='color:var(--ac);'>(vom Stundensaldo)</span>" if remark.lower() == "flextag" else ""
         return f"<div><b>{label}:</b> {n} Tag{'e' if n != 1 else ''}{suffix}</div>"
 
     past_lines = []
@@ -7301,12 +7301,12 @@ def _run_overtime_notifications() -> tuple[int, int]:
 
         body = (
             f"Hallo {name},\n\n"
-            f"dein Gleitzeitkonto hat das eingestellte Limit überschritten.\n\n"
+            f"dein Stundensaldo hat das eingestellte Limit überschritten.\n\n"
             f"Aktueller Saldo: {saldo_str}\n"
             f"Limit ({reason}): {limit_str}\n\n"
             f"Bitte stimme das weitere Vorgehen mit deinem Vorgesetzten ab.\n"
         )
-        subject = f"Gleitzeitkonto Hinweis – {name}"
+        subject = f"Stundensaldo Hinweis – {name}"
 
         recipients = [r for r in [u_row["email"] or "", u_row["supervisor_email"] or ""] if r]
         for recipient in recipients:

@@ -1104,13 +1104,13 @@ async def cmd_start(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
         "_Heute von 8 bis 16 Uhr gearbeitet_\n"
         "_Urlaub vom 1.7. bis 15.7._\n\n"
         "*Befehle:*\n"
-        "/saldo — Aktuelles Gleitzeitkonto\n"
+        "/saldo — Aktuelles Stundensaldo\n"
         "/urlaub — Urlaubsübersicht\n"
         "/heute — Heutige Zeiteinträge\n"
         "/fehlend — Fehlende Einträge\n"
         "/kontierung — Kontierungsübersicht\n"
-        "/bericht — Gleitzeitkonto Monatsübersicht\n"
-        "/bericht jahr — Gleitzeitkonto ganzes Jahr\n"
+        "/bericht — Stundensaldo Monatsübersicht\n"
+        "/bericht jahr — Stundensaldo ganzes Jahr\n"
         "/abwesenheiten — Abwesenheitsliste aktuelles Jahr\n"
         "/user — Aktiver Benutzer\n"
         "\n*Abend-Erinnerung:*\n"
@@ -1155,7 +1155,7 @@ async def cmd_saldo(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
     u = _get_user_row(uid)
     name = (u["display_name"] or u["username"]) if u else f"ID {uid}"
     await update.message.reply_text(
-        f"{sign} *Gleitzeitkonto – {name}*\n\nGleitzeitkonto (Stand {_fmt_date_de(yesterday)}): *{_fmt_minutes_signed(mins)}*",
+        f"{sign} *Stundensaldo – {name}*\n\nStundensaldo (Stand {_fmt_date_de(yesterday)}): *{_fmt_minutes_signed(mins)}*",
         parse_mode="Markdown",
     )
 
@@ -1370,7 +1370,7 @@ def _get_abwesenheiten_liste(uid: int, year: int) -> str:
 
 
 def _build_liste(uid: int, year: int, month: "int | None") -> tuple:
-    """Erstellt Gleitzeitkonto-Liste. Returns (content, filename, is_rtf)."""
+    """Erstellt Stundensaldo-Liste. Returns (content, filename, is_rtf)."""
     today = datetime.date.today()
     today_iso = today.isoformat()
 
@@ -1514,7 +1514,7 @@ def _build_liste(uid: int, year: int, month: "int | None") -> tuple:
     end_running = running
 
     # Build markdown
-    md_lines = [f"📊 *Gleitzeitkonto – {titel}*", f"Startsaldo: *{_fmt_minutes_signed(start_running)}*", ""]
+    md_lines = [f"📊 *Stundensaldo – {titel}*", f"Startsaldo: *{_fmt_minutes_signed(start_running)}*", ""]
     for row in day_rows:
         if not row['is_first']:
             md_lines.append(f"`         ` {row['zeit']}")
@@ -1542,7 +1542,7 @@ def _build_liste(uid: int, year: int, month: "int | None") -> tuple:
     rtf.append(r'{\colortbl;\red0\green128\blue0;\red200\green0\blue0;\red160\green160\blue160;}')
     rtf.append(r'\f0\fs18')
     rtf.append(r'\pard\tx2200\tx4200\tx5400\tx6800\tx7800\tx9000\tx10400')
-    rtf.append(_rtf_escape(f'Gleitzeitkonto – {titel}') + r'\line')
+    rtf.append(_rtf_escape(f'Stundensaldo – {titel}') + r'\line')
     rtf.append('Startsaldo: ' + _rtf_signed(start_running) + r'\line')
     rtf.append(r'\line')
 
@@ -1651,7 +1651,7 @@ async def cmd_bericht(update: Update, context: ContextTypes.DEFAULT_TYPE) -> Non
         await update.message.reply_document(
             document=buf,
             filename=fname,
-            caption=f"📊 Gleitzeitkonto {titel}",
+            caption=f"📊 Stundensaldo {titel}",
         )
 
 async def cmd_abwesenheiten(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
@@ -1762,7 +1762,7 @@ async def cmd_alssaldo(update: Update, context: ContextTypes.DEFAULT_TYPE) -> No
     sign = "✅" if mins >= 0 else "⚠️"
     name = u["display_name"] or u["username"]
     await update.message.reply_text(
-        f"{sign} *Gleitzeitkonto – {name}*\n\nGleitzeitkonto (Stand {_fmt_date_de(yesterday)}): *{_fmt_minutes_signed(mins)}*",
+        f"{sign} *Stundensaldo – {name}*\n\nStundensaldo (Stand {_fmt_date_de(yesterday)}): *{_fmt_minutes_signed(mins)}*",
         parse_mode="Markdown",
     )
 
@@ -2076,12 +2076,12 @@ async def check_overtime_limits(app) -> None:
 
         body = (
             f"Hallo {name},\n\n"
-            f"dein Gleitzeitkonto hat das eingestellte Limit überschritten.\n\n"
+            f"dein Stundensaldo hat das eingestellte Limit überschritten.\n\n"
             f"Aktueller Saldo: {saldo_str}\n"
             f"Limit ({reason}): {limit_str}\n\n"
             f"Bitte stimme das weitere Vorgehen mit deinem Vorgesetzten ab.\n"
         )
-        subject = f"Gleitzeitkonto Hinweis – {name}"
+        subject = f"Stundensaldo Hinweis – {name}"
 
         for recipient in [r for r in [u_row["email"] or "", u_row["supervisor_email"] or ""] if r]:
             try:
@@ -2100,7 +2100,7 @@ async def check_overtime_limits(app) -> None:
         if tg_row:
             try:
                 tg_text = (
-                    f"⚠️ *Gleitzeitkonto Hinweis*\n\n"
+                    f"⚠️ *Stundensaldo Hinweis*\n\n"
                     f"Dein Saldo ({saldo_str}) hat das {reason} überschritten.\n"
                     f"Limit: {limit_str}"
                 )

@@ -1492,7 +1492,7 @@ def admin_users_edit(user_id: int):
       </div>
     </div>
 
-    <!-- Gleitzeitkonto Korrekturen -->
+    <!-- Stundensaldo Korrekturen -->
     <div class="card" id="balance">
       <h3 style="margin-top:0;">⚖ {t('balance.title')}</h3>
       <table style="width:100%;">
@@ -3117,7 +3117,7 @@ function filterVacTable(query){{
       </div>
     </div>
 
-    <!-- Section 7: Gleitzeitkonto Übersicht -->
+    <!-- Section 7: Stundensaldo Übersicht -->
     {_html_overtime}
 
     <!-- Section 6: Urlaubsübersicht -->
@@ -5740,12 +5740,12 @@ def _run_overtime_notifications() -> tuple[int, int]:
 
         body = (
             f"Hallo {name},\n\n"
-            f"dein Gleitzeitkonto hat das eingestellte Limit überschritten.\n\n"
+            f"dein Stundensaldo hat das eingestellte Limit überschritten.\n\n"
             f"Aktueller Saldo: {saldo_str}\n"
             f"Limit ({reason}): {limit_str}\n\n"
             f"Bitte stimme das weitere Vorgehen mit deinem Vorgesetzten ab.\n"
         )
-        subject = f"Gleitzeitkonto Hinweis – {name}"
+        subject = f"Stundensaldo Hinweis – {name}"
 
         recipients = [r for r in [u_row["email"] or "", u_row["supervisor_email"] or ""] if r]
         for recipient in recipients:
