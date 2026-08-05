@@ -151,8 +151,40 @@ def restore_from_bytes(data: bytes, is_gz: bool) -> str:
         raw = data
 
     src = db_path()
+
+    # Alle offenen SQLite-Connections zu dieser DB in diesem Prozess
+    # sind nach dem Neustart ohnehin weg — aber die WAL/SHM-Sidecar-
+    # Dateien auf Disk müssen JETZT bereinigt werden, sonst spielt
+    # SQLite beim nächsten Start alte, nicht wiederhergestellte
+    # WAL-Einträge über die neue Datei.
+    import os as _os
+    wal_path = src + "-wal"
+    shm_path = src + "-shm"
+
+    # Best-effort: bestehende WAL-Datei in die aktuelle DB checkpointen,
+    # BEVOR wir die Datei überschreiben — verhindert Datenverlust falls
+    # zum Zeitpunkt des Restores noch ungespeicherte Schreibvorgänge im
+    # WAL stehen, die eigentlich für die ALTE DB gedacht waren (werden
+    # damit korrekt verworfen, da wir gleich ohnehin überschreiben).
+    try:
+        import sqlite3
+        _ckpt_conn = sqlite3.connect(src, timeout=5)
+        _ckpt_conn.execute("PRAGMA wal_checkpoint(TRUNCATE)")
+        _ckpt_conn.close()
+    except Exception:
+        pass
+
     with open(src, "wb") as f:
         f.write(raw)
+
+    # WAL/SHM-Reste entfernen, damit die neue DB garantiert sauber
+    # (ohne Altlasten aus der vorherigen Datenbank) geladen wird.
+    for _p in (wal_path, shm_path):
+        try:
+            if _os.path.exists(_p):
+                _os.remove(_p)
+        except Exception:
+            pass
 
     return pre_path
 

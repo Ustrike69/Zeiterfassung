@@ -731,11 +731,9 @@ def admin_users():
         sub_html = f" <span class='small' style='color:var(--mu);'>({sub})</span>" if sub else ""
         delete_btn = ""
         if r["id"] != u["id"]:
-            safe_name = display.replace("'", "\\'")
             delete_btn = (
-                f'<form method="post" action="/admin/users/{r["id"]}/delete" style="display:inline;margin-left:8px;" '
-                f'onsubmit="return confirm(\'Nutzer {safe_name} und alle zugehörigen Daten unwiderruflich löschen?\')">'
-                f'<button class="btn danger btn-sm" type="submit">Löschen</button></form>'
+                f'<a href="/admin/users/{r["id"]}/delete-confirm" '
+                f'class="btn danger btn-sm" style="margin-left:8px;">Löschen</a>'
             )
         impersonate_btn = ""
         if not r["is_admin"] and r["is_active"] and r["id"] != u["id"]:
@@ -1747,6 +1745,64 @@ def admin_users_edit_post(user_id: int):
     return redirect(f"/admin/users/{user_id}/edit")
 
 
+@admin_bp.get("/admin/users/<int:user_id>/delete-confirm")
+@sysadmin_required
+def admin_users_delete_confirm(user_id: int):
+    from app import bootstrap, layout, flash_html, APP_VERSION
+    from flask import render_template_string
+    import html as _html
+    bootstrap()
+    u = current_user()
+
+    db = connect()
+    target = db.execute(
+        "SELECT id, username, display_name, is_admin, created_at FROM users WHERE id=?",
+        (user_id,)
+    ).fetchone()
+    if not target:
+        db.close()
+        abort(404)
+
+    # Kurzstatistik zur Einordnung, wie viele Daten betroffen sind
+    tb_count = db.execute("SELECT COUNT(*) as c FROM time_blocks WHERE user_id=?", (user_id,)).fetchone()["c"]
+    abs_count = db.execute("SELECT COUNT(*) as c FROM absences WHERE user_id=?", (user_id,)).fetchone()["c"]
+    db.close()
+
+    name = _html.escape(target["display_name"] or target["username"])
+    body = f"""
+    {flash_html()}
+    <div class="card" style="max-width:520px;">
+      <h3 style="margin-top:0;color:var(--danger);">⚠️ Nutzer wirklich löschen?</h3>
+      <p>
+        Du bist dabei, <b>{name}</b> ({_html.escape(target["username"])})
+        <b>unwiderruflich</b> zu löschen.
+      </p>
+      <p class="small" style="color:var(--mu);">
+        Betroffene Daten: {tb_count} Zeitblöcke, {abs_count} Abwesenheiten,
+        sowie alle weiteren zugehörigen Datensätze (Zeitpläne, Genehmigungen,
+        Kontierungen etc.).
+      </p>
+      <div style="background:var(--bg);border:1px solid var(--bd);border-radius:8px;
+                  padding:12px;margin:16px 0;">
+        <strong>💾 Empfehlung:</strong> Lade vor dem Löschen ein aktuelles
+        Backup herunter, falls du die Daten später doch noch brauchst.
+        <div style="margin-top:8px;">
+          <a href="/admin/backup/download" class="btn primary btn-sm">
+            Backup jetzt herunterladen
+          </a>
+        </div>
+      </div>
+      <form method="post" action="/admin/users/{user_id}/delete">
+        <button class="btn danger" type="submit">
+          Ja, {name} endgültig löschen
+        </button>
+        <a class="btn" href="/admin#acc-users">Abbrechen</a>
+      </form>
+    </div>
+    """
+    return render_template_string(layout("Nutzer löschen", body, u, APP_VERSION))
+
+
 @admin_bp.post("/admin/users/<int:user_id>/delete")
 @sysadmin_required
 def admin_users_delete(user_id: int):
@@ -2576,11 +2632,9 @@ def admin_home():
         # delete / impersonate buttons (sysadmin only for delete)
         del_btn = ""
         if _is_sysadm and uid != u["id"]:
-            safe = display.replace("'", "\\'")
             del_btn = (
-                f'<form method="post" action="/admin/users/{uid}/delete" style="display:contents;" '
-                f'onsubmit="return confirm(\'Nutzer {safe} unwiderruflich löschen?\')">'
-                f'<button class="btn danger btn-sm" type="submit">Löschen</button></form>'
+                f'<a href="/admin/users/{uid}/delete-confirm" '
+                f'class="btn danger btn-sm">Löschen</a>'
             )
         imp_btn = ""
         if not r["is_admin"] and r["is_active"] and uid != u["id"]:
@@ -3506,10 +3560,17 @@ def admin_backup_restore():
     add_flash(t("flash.success.restore_done"), "success")
 
     def _restart():
-        import time, os
+        import time, subprocess, logging
         time.sleep(1.5)
-        os.system(os.environ.get("RESTART_CMD", "systemctl restart zeiterfassung"))
+        cmd = os.environ.get("RESTART_CMD", "systemctl restart zeiterfassung")
+        try:
+            result = subprocess.run(cmd.split(), capture_output=True, text=True, timeout=15)
+            if result.returncode != 0:
+                logging.error(f"Restore-Neustart fehlgeschlagen: {result.stderr}")
+        except Exception as e:
+            logging.error(f"Restore-Neustart Fehler: {e}")
 
+    import os
     threading.Thread(target=_restart, daemon=True).start()
     return redirect("/admin#acc-backup")
 
