@@ -142,7 +142,25 @@ def ai_assistant_chat():
             tools=_TOOLS,
             messages=messages,
         )
+    except anthropic.AuthenticationError:
+        return jsonify({
+            "reply": (
+                "⚠️ Der hinterlegte Anthropic API-Key ist ungültig oder "
+                "abgelaufen. Bitte einen Administrator bitten, den Key in "
+                "den Bot-Einstellungen zu prüfen."
+            )
+        })
     except anthropic.APIStatusError as e:
+        _err_str = str(e).lower()
+        if "credit balance" in _err_str or "insufficient" in _err_str or "billing" in _err_str:
+            return jsonify({
+                "reply": (
+                    "⚠️ Das Anthropic-Guthaben für den KI-Assistenten ist "
+                    "aufgebraucht. Bitte einen Administrator bitten, in der "
+                    "Anthropic Console (console.anthropic.com/settings/billing) "
+                    "Guthaben aufzuladen."
+                )
+            })
         return jsonify({"reply": f"Fehler bei der Anfrage an die KI: {e.message}"}), 500
     except anthropic.APIConnectionError:
         return jsonify({"reply": "Verbindungsfehler zur KI. Bitte spaeter erneut versuchen."}), 500

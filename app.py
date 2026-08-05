@@ -38,7 +38,7 @@ from blueprints.my_schedule import my_schedule_bp
 from blueprints.ai_assistant import ai_assistant_bp
 
 
-APP_VERSION = "v3.0.23.dev7"
+APP_VERSION = "v3.0.23.dev8"
 
 IS_DEV = os.environ.get("ZEITERFASSUNG_DEV_MODE") == "1"
 if IS_DEV:
@@ -5824,6 +5824,12 @@ def _render_bot_section() -> str:
                 <label style="font-size:12px;">{t('admin.anthropic_api_key')} {api_hint}</label>
                 <input type="password" name="anthropic_api_key" value="" placeholder="{'**' if api_set else 'sk-ant-...'}" autocomplete="new-password" style="font-size:13px;padding:5px 8px;width:100%;">
                 <div class="small" style="color:var(--mu);margin-top:3px;">{t('admin.api_key_hint')}</div>
+                <p class="small" style="color:var(--mu);margin-top:4px;">
+                  <a href="https://console.anthropic.com/settings/billing" target="_blank"
+                     rel="noopener noreferrer" style="color:var(--ac);">
+                    💳 Guthaben &amp; Abrechnung in der Anthropic Console prüfen ↗
+                  </a>
+                </p>
               </div>
             </div>
             <div style="margin-bottom:10px;">
