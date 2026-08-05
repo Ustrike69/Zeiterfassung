@@ -435,6 +435,16 @@ def init_db():
             (_key,),
         )
 
+    # v3.0.23.dev7 – KI-Assistent Chat-Widget: Konversationsverlauf pro User
+    db.execute("""CREATE TABLE IF NOT EXISTS ai_assistant_messages (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+        role TEXT NOT NULL,
+        content TEXT NOT NULL,
+        created_at TEXT DEFAULT (datetime('now'))
+    )""")
+    db.execute("CREATE INDEX IF NOT EXISTS idx_ai_msg_user ON ai_assistant_messages(user_id, created_at)")
+
     db.execute("""CREATE TABLE IF NOT EXISTS app_config(
         key TEXT PRIMARY KEY,
         value TEXT NOT NULL DEFAULT '',

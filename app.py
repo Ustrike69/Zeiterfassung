@@ -35,9 +35,10 @@ from blueprints.approvals import approvals_bp
 from blueprints.calendar import calendar_routes_bp
 from blueprints.dev import dev_bp
 from blueprints.my_schedule import my_schedule_bp
+from blueprints.ai_assistant import ai_assistant_bp
 
 
-APP_VERSION = "v3.0.23.dev6"
+APP_VERSION = "v3.0.23.dev7"
 
 IS_DEV = os.environ.get("ZEITERFASSUNG_DEV_MODE") == "1"
 if IS_DEV:
@@ -67,6 +68,7 @@ app.register_blueprint(approvals_bp)
 app.register_blueprint(calendar_routes_bp)
 app.register_blueprint(dev_bp)
 app.register_blueprint(my_schedule_bp)
+app.register_blueprint(ai_assistant_bp)
 
 
 @app.errorhandler(404)
@@ -610,6 +612,88 @@ def _get_webcal_url(token: str) -> str:
     return f"{webcal}/absences/calendar/{token}.ics"
 
 
+_AI_ASSISTANT_WIDGET = """
+    <div id="ai-widget-btn" onclick="toggleAiWidget()"
+         style="position:fixed;bottom:20px;right:20px;width:52px;height:52px;
+                border-radius:50%;background:var(--ac);color:#fff;display:flex;
+                align-items:center;justify-content:center;font-size:24px;
+                cursor:pointer;box-shadow:0 4px 12px rgba(0,0,0,.3);z-index:9999;">
+      💬
+    </div>
+    <div id="ai-widget-panel" style="display:none;position:fixed;bottom:84px;right:20px;
+         width:340px;max-width:90vw;height:460px;max-height:70vh;background:var(--sf);
+         border:1px solid var(--bd);border-radius:12px;box-shadow:0 8px 24px rgba(0,0,0,.4);
+         z-index:9999;flex-direction:column;overflow:hidden;">
+      <div style="padding:10px 14px;background:var(--ac);color:#fff;font-weight:600;
+                   display:flex;justify-content:space-between;align-items:center;">
+        <span>💬 Assistent</span>
+        <span style="cursor:pointer;" onclick="toggleAiWidget()">✕</span>
+      </div>
+      <div id="ai-widget-messages" style="flex:1;overflow-y:auto;padding:10px;font-size:13px;"></div>
+      <div style="padding:8px;border-top:1px solid var(--bd);display:flex;gap:6px;">
+        <input id="ai-widget-input" type="text" placeholder="Frage stellen..."
+               style="flex:1;padding:6px 8px;font-size:13px;border-radius:6px;
+                      border:1px solid var(--bd);background:var(--bg);color:var(--tx);"
+               onkeydown="if(event.key==='Enter')aiWidgetSend()">
+        <button onclick="aiWidgetSend()" class="btn btn-sm primary">➤</button>
+      </div>
+    </div>
+    <script>
+    let aiWidgetOpen = false;
+    function toggleAiWidget() {
+      aiWidgetOpen = !aiWidgetOpen;
+      document.getElementById('ai-widget-panel').style.display = aiWidgetOpen ? 'flex' : 'none';
+      if (aiWidgetOpen) aiWidgetLoadHistory();
+    }
+    function aiWidgetAppend(role, text) {
+      const box = document.getElementById('ai-widget-messages');
+      const div = document.createElement('div');
+      div.style.marginBottom = '8px';
+      div.style.textAlign = role === 'user' ? 'right' : 'left';
+      const bubble = document.createElement('span');
+      bubble.style.display = 'inline-block';
+      bubble.style.padding = '6px 10px';
+      bubble.style.borderRadius = '10px';
+      bubble.style.maxWidth = '85%';
+      bubble.style.background = role === 'user' ? 'var(--ac)' : 'var(--bg)';
+      bubble.style.color = role === 'user' ? '#fff' : 'var(--tx)';
+      bubble.textContent = text;
+      div.appendChild(bubble);
+      box.appendChild(div);
+      box.scrollTop = box.scrollHeight;
+    }
+    async function aiWidgetLoadHistory() {
+      const box = document.getElementById('ai-widget-messages');
+      if (box.dataset.loaded) return;
+      box.dataset.loaded = '1';
+      try {
+        const r = await fetch('/api/ai-assistant/history');
+        const data = await r.json();
+        data.messages.forEach(m => aiWidgetAppend(m.role, m.content));
+      } catch (e) {}
+    }
+    async function aiWidgetSend() {
+      const input = document.getElementById('ai-widget-input');
+      const msg = input.value.trim();
+      if (!msg) return;
+      input.value = '';
+      aiWidgetAppend('user', msg);
+      try {
+        const r = await fetch('/api/ai-assistant/chat', {
+          method: 'POST',
+          headers: {'Content-Type': 'application/json'},
+          body: JSON.stringify({message: msg})
+        });
+        const data = await r.json();
+        aiWidgetAppend('assistant', data.reply || 'Fehler bei der Anfrage.');
+      } catch (e) {
+        aiWidgetAppend('assistant', 'Verbindungsfehler.');
+      }
+    }
+    </script>
+    """
+
+
 def layout(title, body, user, version, show_back=True):
     """Wrapper around templates.layout that injects mobile assets globally."""
     banner = ""
@@ -637,7 +721,9 @@ def layout(title, body, user, version, show_back=True):
         root_parts.append(f"--nav-bg:{nav_color};")
     extra_root_css = " ".join(root_parts)
 
-    return base_layout(title, MOBILE_ASSETS + body, user, version,
+    _ai_widget = _AI_ASSISTANT_WIDGET if user else ""
+
+    return base_layout(title, MOBILE_ASSETS + body + _ai_widget, user, version,
                        impersonation_banner=banner, show_back=show_back,
                        extra_root_css=extra_root_css,
                        app_label=app_label,
