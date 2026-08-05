@@ -922,6 +922,7 @@ def index():
     balance_str = _fmt_minutes_signed(balance_minutes)
     balance_color = "var(--ok)" if balance_minutes >= 0 else "var(--danger)"
     balance_date_de = _fmt_date_de(balance_ref_date.isoformat())
+    balance_as_of_key = "dashboard.balance_as_of_today" if _has_today_entry else "dashboard.balance_as_of"
 
     # Resturlaub
     year = today.year
@@ -1119,7 +1120,7 @@ def index():
         <div style="color:var(--mu);font-size:11px;font-weight:600;text-transform:uppercase;letter-spacing:.05em;margin-bottom:4px;">{t("dashboard.balance")}</div>
         <div style="font-size:2rem;font-weight:700;letter-spacing:-.02em;color:{balance_color};line-height:1.1;">{balance_str}</div>
         <div style="margin-top:8px;display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;">
-          <span class="small">{t("dashboard.balance_as_of")} ({balance_date_de})</span>
+          <span class="small">{t(balance_as_of_key)} ({balance_date_de})</span>
           <a class="btn" href="/balance" >{t("btn.details")}</a>
         </div>
       </div>
