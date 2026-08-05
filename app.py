@@ -37,7 +37,7 @@ from blueprints.dev import dev_bp
 from blueprints.my_schedule import my_schedule_bp
 
 
-APP_VERSION = "v3.0.21.dev1"
+APP_VERSION = "v3.0.21.dev2"
 
 IS_DEV = os.environ.get("ZEITERFASSUNG_DEV_MODE") == "1"
 if IS_DEV:
@@ -7957,14 +7957,14 @@ def _get_staffing_week_data(plan_id: int) -> dict:
                 present.append(o)
                 _already_present_uids.add(o["user_id"])
 
-            count         = len(present)
-            min_s         = slot["min_staff"]
-            min_l         = int(slot["min_lead"] or 0)
             lead_present  = [a for a in present if int(a["is_lead"] or 0)]
             staff_present = [a for a in present if not int(a["is_lead"] or 0)]
+            count         = len(staff_present)
+            min_s         = slot["min_staff"]
+            min_l         = int(slot["min_lead"] or 0)
             lead_missing  = (min_l > 0 and len(lead_present) == 0)
             lead_ok       = len(lead_present) >= min_l if min_l > 0 else True
-            status        = "ok" if (count >= min_s and lead_ok) else ("warn" if count > 0 else "empty")
+            status        = "ok" if (count >= min_s and lead_ok) else ("warn" if count > 0 or len(lead_present) > 0 else "empty")
             slot_days.append({
                 "present":       present,
                 "lead_present":  lead_present,
@@ -8258,12 +8258,13 @@ def _render_staffing_week(data: dict, plan_id: int) -> str:
             )
             _lead_row = (
                 f'<div style="margin-top:4px;padding:4px 5px;border-radius:5px;'
+                f'min-height:{"56px" if int(slot["min_lead"] or 0) > 0 else "auto"};box-sizing:border-box;'
                 f'background:color-mix(in srgb,#eab308 10%,transparent);'
                 f'border-left:2px solid #eab308;">'
                 f'<div style="font-size:9px;font-weight:700;text-transform:uppercase;'
                 f'letter-spacing:.03em;color:#eab308;">👑 {_html.escape(lead_label)}</div>'
                 f'{lead_html}</div>'
-                if lead_html else ""
+                if (lead_html or int(slot["min_lead"] or 0) > 0) else ""
             )
             _staff_row = (
                 f'<div style="margin-top:4px;padding:4px 5px;border-radius:5px;'
