@@ -3916,7 +3916,7 @@ def admin_update_check():
 @admin_bp.post("/admin/update/run")
 @sysadmin_required
 def admin_update_run():
-    from app import bootstrap, add_flash, _run_update
+    from app import bootstrap, add_flash, _run_update, _set_app_config
     bootstrap()
     import threading
     success, lines = _run_update()
@@ -3928,9 +3928,31 @@ def admin_update_run():
 
     def _restart():
         import time
+        import subprocess
+        import logging
+        logger = logging.getLogger(__name__)
         time.sleep(1.5)
-        os.system("systemctl restart zeiterfassung")
-        os.system("systemctl restart zeiterfassung-bot 2>/dev/null || true")
+        _restart_lines = []
+        _all_ok = True
+        for _svc in ("zeiterfassung", "zeiterfassung-bot"):
+            r = subprocess.run(
+                ["systemctl", "restart", _svc],
+                capture_output=True, text=True, timeout=30,
+            )
+            if r.returncode == 0:
+                logger.info("admin_update_run: systemctl restart %s erfolgreich", _svc)
+                _restart_lines.append(f"{_svc}: OK")
+            else:
+                _all_ok = False
+                _err = r.stderr.strip() or r.stdout.strip() or f"exit code {r.returncode}"
+                logger.error("admin_update_run: systemctl restart %s FEHLGESCHLAGEN: %s", _svc, _err)
+                _restart_lines.append(f"{_svc}: FEHLER - {_err}")
+        try:
+            _set_app_config("last_update_restart_ok", "1" if _all_ok else "0")
+            _set_app_config("last_update_restart_info", "\n".join(_restart_lines))
+            _set_app_config("last_update_restart_at", time.strftime("%Y-%m-%d %H:%M:%S"))
+        except Exception:
+            logger.exception("admin_update_run: Konnte Neustart-Status nicht speichern")
 
     if success:
         threading.Thread(target=_restart, daemon=True).start()

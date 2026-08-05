@@ -170,6 +170,22 @@ def _get_app_config() -> dict:
     return result
 
 
+def _set_app_config(key: str, value: str) -> None:
+    """Schreibt einen app_config-Wert. Nutzt eine eigene DB-Verbindung
+    (kein Flask-`g`-Cache-Zugriff), damit dies auch ausserhalb eines
+    Request-Kontexts funktioniert (z.B. aus einem Hintergrund-Thread)."""
+    db = connect()
+    try:
+        db.execute(
+            "INSERT INTO app_config (key, value, updated_at) VALUES (?, ?, datetime('now')) "
+            "ON CONFLICT(key) DO UPDATE SET value=excluded.value, updated_at=excluded.updated_at",
+            (key, value),
+        )
+        db.commit()
+    finally:
+        db.close()
+
+
 def _feature_enabled(key: str) -> bool:
     return _get_app_config().get(f"feature_{key}", "0") == "1"
 
@@ -5063,6 +5079,20 @@ def _run_update() -> "tuple[bool, list[str]]":
             )
         return False, out
 
+    # Stash wiederherstellen nach erfolgreichem Pull — sonst bleiben
+    # lokale Aenderungen (z.B. .dev-Versionsstaende) dauerhaft im Stash
+    # haengen und haeufen sich bei jedem Update-Lauf an.
+    if stashed:
+        r_pop = subprocess.run(
+            ["git", "-C", project, "stash", "pop"],
+            capture_output=True, text=True, timeout=10,
+        )
+        if r_pop.returncode != 0:
+            out.append("git stash pop FEHLGESCHLAGEN (manueller Eingriff noetig):")
+            out.append(r_pop.stdout.strip() or r_pop.stderr.strip() or "(keine Ausgabe)")
+        else:
+            out.append(f"git stash pop: {r_pop.stdout.strip() or 'OK'}")
+
     # Pip install
     r2 = subprocess.run(
         [f"{project}/.venv/bin/pip", "install", "-r",
@@ -5694,6 +5724,23 @@ def _render_update_section() -> str:
     _up_to_date_lbl = t('admin.update_up_to_date')
     _avail_lbl = t('admin.update_available_js')
     _update_confirm = t('admin.update_confirm')
+
+    _cfg = _get_app_config()
+    _restart_at = _cfg.get("last_update_restart_at")
+    _restart_status_html = ""
+    if _restart_at:
+        _restart_ok = _cfg.get("last_update_restart_ok") == "1"
+        _restart_info = _h.escape(_cfg.get("last_update_restart_info") or "")
+        _color = "var(--ok)" if _restart_ok else "var(--danger)"
+        _icon = "✓" if _restart_ok else "⚠"
+        _restart_status_html = f"""
+          <div style="margin-bottom:12px;padding:8px 10px;border-radius:6px;
+                      background:color-mix(in srgb,{_color} 10%,transparent);
+                      border-left:2px solid {_color};font-size:12px;">
+            <strong style="color:{_color};">{_icon} Letzter Neustart nach Update ({_h.escape(_restart_at)})</strong>
+            <pre style="margin:4px 0 0;white-space:pre-wrap;font-size:11px;color:var(--mu);">{_restart_info}</pre>
+          </div>"""
+
     return f"""
     <div class="acc" data-tab="system" id="acc-update">
       <button class="acc-hdr" type="button" onclick="accToggle('acc-update-body')">
@@ -5717,6 +5764,7 @@ def _render_update_section() -> str:
 
           <div style="font-size:13px;font-weight:700;margin-bottom:8px;">{t('admin.update_section')}</div>
           <p class="small" style="color:var(--mu);">{t('admin.update_hint')}</p>
+          {_restart_status_html}
           <form method="post" action="/admin/update/run"
                 onsubmit="return confirm('{_update_confirm}');">
             <button class="btn primary btn-sm" type="submit">{t('admin.update_run_btn')}</button>
