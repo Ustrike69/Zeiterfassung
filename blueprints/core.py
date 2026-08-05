@@ -1087,6 +1087,18 @@ def index():
         </a>
         '''
 
+    _team_cal_btn = ""
+    _db_tc = connect()
+    _has_team = _db_tc.execute("SELECT 1 FROM user_teams WHERE user_id=? LIMIT 1", (u["id"],)).fetchone()
+    _db_tc.close()
+    if _has_team:
+        _team_cal_btn = f'''
+        <a class="btn btn-lg" href="/team-calendar"
+           style="flex:1;text-align:center;min-width:140px;">
+          📅 Teamkalender
+        </a>
+        '''
+
     body = f'''
     {flash_html()}
 <style>
@@ -1109,6 +1121,7 @@ def index():
         {t("dashboard.calendar")}
       </a>
       {_staffing_dash_btn}
+      {_team_cal_btn}
       <a class="btn btn-lg" href="/my-schedule"
          style="flex:1;text-align:center;min-width:140px;">
         🗓️ {t("nav.my_schedule")}

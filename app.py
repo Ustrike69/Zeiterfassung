@@ -37,7 +37,7 @@ from blueprints.dev import dev_bp
 from blueprints.my_schedule import my_schedule_bp
 
 
-APP_VERSION = "v3.0.23.dev2"
+APP_VERSION = "v3.0.23.dev4"
 
 IS_DEV = os.environ.get("ZEITERFASSUNG_DEV_MODE") == "1"
 if IS_DEV:
@@ -2430,12 +2430,50 @@ def _sched_daily_blocks_html(sched_id, mode: str,
         _header_html = f"""
           <input type="hidden" name="use_daily_blocks" value="1">"""
 
+    _weekly_hours_summary = f"""
+    <div id="sdb-weekly-total" style="margin-top:10px;padding:8px 12px;
+         background:var(--sf);border:1px solid var(--bd);border-radius:6px;
+         font-size:13px;font-weight:600;">
+      Wochenstunden Soll: <span id="sdb-weekly-total-value">–</span>
+    </div>
+    <script>
+    function sdbCalcWeeklyTotal() {{
+      let totalMin = 0;
+      document.querySelectorAll('.sdb-row').forEach(function(row) {{
+        const inputs = row.querySelectorAll('input[type="time"]');
+        if (inputs.length === 2 && inputs[0].value && inputs[1].value) {{
+          const [fh, fm] = inputs[0].value.split(':').map(Number);
+          const [th, tm] = inputs[1].value.split(':').map(Number);
+          let diff = (th * 60 + tm) - (fh * 60 + fm);
+          if (diff > 0) totalMin += diff;
+        }}
+      }});
+      const h = Math.floor(totalMin / 60);
+      const m = totalMin % 60;
+      const el = document.getElementById('sdb-weekly-total-value');
+      if (el) el.textContent = h + ':' + String(m).padStart(2, '0') + ' Std.';
+    }}
+    document.addEventListener('DOMContentLoaded', function() {{
+      sdbCalcWeeklyTotal();
+      document.body.addEventListener('input', function(e) {{
+        if (e.target.matches('.sdb-row input[type="time"]')) sdbCalcWeeklyTotal();
+      }});
+      document.body.addEventListener('click', function(e) {{
+        // Nach Hinzufügen/Entfernen eines Blocks neu berechnen (kurze Verzögerung
+        // fürs DOM-Update abwarten)
+        setTimeout(sdbCalcWeeklyTotal, 50);
+      }});
+    }});
+    </script>
+    """
+
     return f"""
         <div class="card" style="margin-top:12px;">
           {_header_html}
           <div id="sdb-section" style="display:{display};">
             {wd_rows}
           </div>
+          {_weekly_hours_summary}
         </div>
         <script>
         function sdbAdd(wd){{

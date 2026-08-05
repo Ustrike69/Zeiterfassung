@@ -1499,6 +1499,120 @@ def periods_unlock():
     return redirect(f"/periods?y={year}")
 
 
+@calendar_routes_bp.get("/team-calendar")
+@login_required
+def team_calendar_view():
+    from app import (bootstrap, layout, flash_html, APP_VERSION,
+                      _staffing_user_color, _month_range)
+    import datetime, calendar as _cal, html as _html
+    bootstrap()
+    u = current_user()
+
+    db = connect()
+    teams = db.execute("""
+        SELECT DISTINCT t.id, t.name FROM teams t
+        JOIN user_teams ut ON ut.team_id=t.id WHERE ut.user_id=?
+    """, (u["id"],)).fetchall()
+    if not teams:
+        db.close()
+        body = f'{flash_html()}<div class="card">Du bist keinem Team zugeordnet.</div>'
+        return render_template_string(layout("Teamkalender", body, u, APP_VERSION))
+
+    team_id = request.args.get("team_id", type=int) or teams[0]["id"]
+    if team_id not in [tm["id"] for tm in teams]:
+        team_id = teams[0]["id"]
+
+    today = datetime.date.today()
+    year = request.args.get("y", type=int, default=today.year)
+    month = request.args.get("m", type=int, default=today.month)
+    first_iso, last_iso = _month_range(year, month)
+
+    members = db.execute("""
+        SELECT u2.id, u2.username, u2.display_name FROM users u2
+        JOIN user_teams ut ON ut.user_id=u2.id
+        WHERE ut.team_id=? AND u2.is_active=1 ORDER BY u2.display_name
+    """, (team_id,)).fetchall()
+    member_ids = [m["id"] for m in members]
+
+    abs_rows = []
+    if member_ids:
+        _ph = ",".join("?" * len(member_ids))
+        abs_rows = db.execute(f"""
+            SELECT a.user_id, a.date_from, a.date_to, a.is_half_day,
+                   t.name AS type_name, t.color AS type_color
+            FROM absences a JOIN absence_types t ON t.id=a.type_id
+            WHERE a.user_id IN ({_ph}) AND NOT (a.date_to < ? OR a.date_from > ?)
+        """, member_ids + [first_iso, last_iso]).fetchall()
+    db.close()
+
+    name_map = {m["id"]: (m["display_name"] or m["username"]) for m in members}
+
+    day_absences: dict = {}
+    for a in abs_rows:
+        d0 = max(datetime.date.fromisoformat(a["date_from"]), datetime.date(year, month, 1))
+        d1 = min(datetime.date.fromisoformat(a["date_to"]), datetime.date.fromisoformat(last_iso))
+        d = d0
+        while d <= d1:
+            day_absences.setdefault(d.isoformat(), []).append(a)
+            d += datetime.timedelta(days=1)
+
+    first_wd, days_in_month = _cal.monthrange(year, month)
+    prev_month = (datetime.date(year, month, 1) - datetime.timedelta(days=1))
+    next_month = (datetime.date(year, month, 28) + datetime.timedelta(days=7)).replace(day=1)
+
+    cells = ""
+    for _ in range(first_wd):
+        cells += "<td></td>"
+    for day_num in range(1, days_in_month + 1):
+        iso = datetime.date(year, month, day_num).isoformat()
+        entries = day_absences.get(iso, [])
+        badges = "".join(
+            f'<div style="background:{_staffing_user_color(a["user_id"])[0]};'
+            f'color:{_staffing_user_color(a["user_id"])[1]};border-radius:3px;'
+            f'padding:0 4px;font-size:9px;margin-top:1px;white-space:nowrap;'
+            f'overflow:hidden;text-overflow:ellipsis;" title="{_html.escape(name_map.get(a["user_id"], "?"))} — {_html.escape(a["type_name"])}">'
+            f'{_html.escape(name_map.get(a["user_id"], "?")[:10])}</div>'
+            for a in entries
+        )
+        _is_today = datetime.date(year, month, day_num) == today
+        _bg = "background:color-mix(in srgb,var(--ac) 10%,transparent);" if _is_today else ""
+        cells += (
+            f'<td style="padding:4px;vertical-align:top;border:1px solid var(--bd);{_bg}min-width:90px;">'
+            f'<div style="font-weight:600;font-size:11px;">{day_num}</div>{badges}</td>'
+        )
+        if (first_wd + day_num) % 7 == 0:
+            cells += "</tr><tr>"
+
+    team_opts = "".join(
+        f'<option value="{tm["id"]}"{" selected" if tm["id"]==team_id else ""}>{_html.escape(tm["name"])}</option>'
+        for tm in teams
+    )
+    team_select = (
+        f'<select onchange="window.location=\'/team-calendar?y={year}&m={month}&team_id=\'+this.value">{team_opts}</select>'
+        if len(teams) > 1 else ""
+    )
+
+    body = f"""
+    {flash_html()}
+    <div class="card">
+      <div style="display:flex;align-items:center;gap:8px;margin-bottom:12px;flex-wrap:wrap;justify-content:space-between;">
+        <h3 style="margin:0;">📅 Teamkalender</h3>
+        {team_select}
+      </div>
+      <div style="display:flex;align-items:center;gap:8px;margin-bottom:12px;flex-wrap:wrap;">
+        <a href="/team-calendar?y={prev_month.year}&m={prev_month.month}&team_id={team_id}" class="btn btn-sm">◀</a>
+        <strong>{_cal.month_name[month]} {year}</strong>
+        <a href="/team-calendar?y={next_month.year}&m={next_month.month}&team_id={team_id}" class="btn btn-sm">▶</a>
+      </div>
+      <table style="width:100%;border-collapse:collapse;font-size:12px;table-layout:fixed;">
+        <colgroup>{"".join('<col style="width:14.2857%;">' for _ in range(7))}</colgroup>
+        <thead><tr>{"".join(f"<th style='padding:4px;border:1px solid var(--bd);'>{d}</th>" for d in ["Mo","Di","Mi","Do","Fr","Sa","So"])}</tr></thead>
+        <tbody><tr>{cells}</tr></tbody>
+      </table>
+    </div>
+    """
+    return render_template_string(layout("Teamkalender", body, u, APP_VERSION))
+
 
 # -------------------------
 # Admin: Benutzer
