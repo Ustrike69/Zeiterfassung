@@ -344,7 +344,7 @@ def staffing_conflicts_list():
                 _team_filter = " AND 0"
 
         rows = db.execute(f"""
-            SELECT c.id, c.iso_date, c.status, sp.name AS plan_name,
+            SELECT c.id, c.iso_date, c.plan_id, c.status, sp.name AS plan_name,
                    ss.label AS slot_label, a.date_from, a.date_to,
                    usr.username, usr.display_name
             FROM absence_staffing_conflicts c
@@ -359,7 +359,8 @@ def staffing_conflicts_list():
         db.close()
 
     rows_html = "".join(
-        f"<tr><td>{_fmt_date_de(r['iso_date'])}</td>"
+        f"<tr><td><a href='/staffing/day?date={r['iso_date']}&plan_id={r['plan_id']}' "
+        f"style='color:var(--ac);text-decoration:underline;'>{_fmt_date_de(r['iso_date'])}</a></td>"
         f"<td>{_html.escape(r['plan_name'])}</td>"
         f"<td>{_html.escape(r['slot_label'])}</td>"
         f"<td>{_html.escape(r['display_name'] or r['username'])}</td>"
