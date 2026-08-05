@@ -37,7 +37,7 @@ from blueprints.dev import dev_bp
 from blueprints.my_schedule import my_schedule_bp
 
 
-APP_VERSION = "v3.0.23.dev4"
+APP_VERSION = "v3.0.23.dev5"
 
 IS_DEV = os.environ.get("ZEITERFASSUNG_DEV_MODE") == "1"
 if IS_DEV:
@@ -6370,6 +6370,15 @@ def _render_admin_teams_inline(teams, all_users, team_members, team_leads=None, 
                   <div style="margin-bottom:8px;">
                     <label><input type="checkbox" name="kontierung_enabled" value="1"
                            {"checked" if tm["kontierung_enabled"] else ""}> Kontierung aktiv</label>
+                  </div>
+                  <div style="margin-bottom:8px;">
+                    <label><input type="checkbox" name="fixed_schedule_only" value="1"
+                           {"checked" if tm["allowed_schedule_modes"] == "daily" else ""}>
+                           Zeitschema für alle Mitarbeiter auf feste Blöcke festlegen</label>
+                    <p class="small" style="color:var(--mu);margin:2px 0 0 24px;">
+                      Erzwingt für alle Team-Mitglieder das Modell "Tagesblöcke"
+                      (feste Kommen/Gehen-Zeiten) statt Wochenstunden-Modelle.
+                    </p>
                   </div>
                   <div style="margin-bottom:8px;">
                     <label style="font-size:12px;color:var(--mu);">Standard-Sprache für neue Team-Mitglieder</label><br>

@@ -6564,13 +6564,15 @@ def admin_teams():
             default_language = (request.form.get("default_language") or "").strip() or None
             if default_language not in (None, "de", "en"):
                 default_language = None
+            fixed_schedule_only = request.form.get("fixed_schedule_only") == "1"
+            allowed_schedule_modes = "daily" if fixed_schedule_only else None
             db.execute(
                 """UPDATE teams SET flextag_label=?, time_tracking_mode=?,
                        business_trips_enabled=?, kontierung_enabled=?,
-                       default_language=?
+                       default_language=?, allowed_schedule_modes=?
                    WHERE id=?""",
                 (flextag_label, time_tracking_mode, business_trips_enabled,
-                 kontierung_enabled, default_language, tid)
+                 kontierung_enabled, default_language, allowed_schedule_modes, tid)
             )
             db.commit()
             add_flash("Team-Einstellungen gespeichert.", "success")
@@ -7024,13 +7026,15 @@ def admin_team_settings_wizard():
         default_language = (request.form.get("default_language") or "").strip() or None
         if default_language not in (None, "de", "en"):
             default_language = None
+        fixed_schedule_only = request.form.get("fixed_schedule_only") == "1"
+        allowed_schedule_modes = "daily" if fixed_schedule_only else None
         db.execute("""
             UPDATE teams SET flextag_label=?, time_tracking_mode=?,
                    business_trips_enabled=?, kontierung_enabled=?,
-                   default_language=?
+                   default_language=?, allowed_schedule_modes=?
             WHERE id=?
         """, (flextag_label, time_tracking_mode, business_trips_enabled,
-              kontierung_enabled, default_language, team_id))
+              kontierung_enabled, default_language, allowed_schedule_modes, team_id))
         db.commit()
         db.close()
         add_flash("Team-Einstellungen gespeichert.", "success")
@@ -7065,6 +7069,15 @@ def admin_team_settings_wizard():
         <div style="margin-bottom:12px;">
           <label><input type="checkbox" name="kontierung_enabled" value="1"
                  {"checked" if team["kontierung_enabled"] else ""}> Kontierung aktiv</label>
+        </div>
+        <div style="margin-bottom:16px;">
+          <label><input type="checkbox" name="fixed_schedule_only" value="1"
+                 {"checked" if team["allowed_schedule_modes"] == "daily" else ""}>
+                 Zeitschema für alle Mitarbeiter auf feste Blöcke festlegen</label>
+          <p class="small" style="color:var(--mu);margin:2px 0 0 24px;">
+            Erzwingt für alle Team-Mitglieder das Modell "Tagesblöcke"
+            (feste Kommen/Gehen-Zeiten) statt Wochenstunden-Modelle.
+          </p>
         </div>
         <div style="margin-bottom:16px;">
           <label style="font-size:12px;color:var(--mu);">Standard-Sprache</label><br>
