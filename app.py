@@ -6246,6 +6246,34 @@ def _render_admin_teams_inline(teams, all_users, team_members, team_leads=None) 
                           onclick="document.getElementById('team_hr_{tid}_val').value=document.getElementById('team_hr_{tid}_r').value">{t('btn.save')}</button>
                 </div>
               </form>
+              <details style="margin-top:8px;">
+                <summary style="cursor:pointer;font-size:12px;color:var(--mu);">⚙️ Team-Einstellungen</summary>
+                <form method="post" action="/admin/teams" style="margin-top:8px;padding:10px;background:var(--bg);border-radius:6px;">
+                  <input type="hidden" name="action" value="settings">
+                  <input type="hidden" name="team_id" value="{tid}">
+                  <div style="margin-bottom:8px;">
+                    <label style="font-size:12px;color:var(--mu);">Flextag — eigener Name</label><br>
+                    <input type="text" name="flextag_label" value="{_html.escape(tm["flextag_label"] or "")}"
+                           placeholder="Flextag" style="width:100%;max-width:220px;">
+                  </div>
+                  <div style="margin-bottom:8px;">
+                    <label style="font-size:12px;color:var(--mu);">Zeiterfassungsmodus</label><br>
+                    <select name="time_tracking_mode">
+                      <option value="daily"{" selected" if tm["time_tracking_mode"] != "deviation" else ""}>Täglich erfassen</option>
+                      <option value="deviation"{" selected" if tm["time_tracking_mode"] == "deviation" else ""}>Nur Abweichungen vom Einsatzplan</option>
+                    </select>
+                  </div>
+                  <div style="margin-bottom:8px;">
+                    <label><input type="checkbox" name="business_trips_enabled" value="1"
+                           {"checked" if tm["business_trips_enabled"] else ""}> Dienstreisen aktiv</label>
+                  </div>
+                  <div style="margin-bottom:8px;">
+                    <label><input type="checkbox" name="kontierung_enabled" value="1"
+                           {"checked" if tm["kontierung_enabled"] else ""}> Kontierung aktiv</label>
+                  </div>
+                  <button class="btn btn-sm primary" type="submit">{t('btn.save')}</button>
+                </form>
+              </details>
             </div>
           </div>
         </div>"""
