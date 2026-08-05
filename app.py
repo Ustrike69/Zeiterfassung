@@ -37,7 +37,7 @@ from blueprints.dev import dev_bp
 from blueprints.my_schedule import my_schedule_bp
 
 
-APP_VERSION = "v3.0.23.dev5"
+APP_VERSION = "v3.0.23.dev6"
 
 IS_DEV = os.environ.get("ZEITERFASSUNG_DEV_MODE") == "1"
 if IS_DEV:
@@ -2072,6 +2072,49 @@ def _normalize_schedule(s: dict) -> dict:
     if "block_weekends_holidays" not in s or s.get("block_weekends_holidays") is None:
         s["block_weekends_holidays"] = 1
     return s
+
+def _get_weekly_target_minutes(user_id: int) -> int:
+    """Wochenstunden-Soll (in Minuten) aus dem aktuell gültigen Zeitschema
+    — funktioniert für alle drei Modi (weekly, daily_hours, daily)."""
+    db = connect()
+    try:
+        sched = db.execute(
+            "SELECT * FROM user_schedules WHERE user_id=? "
+            "AND valid_from <= ? ORDER BY valid_from DESC LIMIT 1",
+            (user_id, datetime.date.today().isoformat())
+        ).fetchone()
+        if not sched:
+            return 0
+        mode = (sched["mode"] or "weekly").strip().lower()
+
+        if mode == "weekly":
+            return int(sched["weekly_minutes"] or 0)
+
+        if mode == "daily_hours":
+            cols = ["mon_minutes","tue_minutes","wed_minutes","thu_minutes",
+                    "fri_minutes","sat_minutes","sun_minutes"]
+            return sum(int(sched[c] or 0) for c in cols)
+
+        if mode == "daily":
+            rows = db.execute(
+                "SELECT time_from, time_to FROM schedule_daily_blocks WHERE schedule_id=?",
+                (sched["id"],)
+            ).fetchall()
+            total = 0
+            for r in rows:
+                try:
+                    fh, fm = map(int, r["time_from"].split(":"))
+                    th, tm = map(int, r["time_to"].split(":"))
+                    diff = (th * 60 + tm) - (fh * 60 + fm)
+                    if diff > 0:
+                        total += diff
+                except Exception:
+                    continue
+            return total
+        return 0
+    finally:
+        db.close()
+
 
 def _get_user_schedule_current(user_id: int) -> dict:
     """Return latest schedule (by valid_from). Ensure at least one exists."""
