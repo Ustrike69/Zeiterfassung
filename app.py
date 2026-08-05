@@ -37,7 +37,7 @@ from blueprints.dev import dev_bp
 from blueprints.my_schedule import my_schedule_bp
 
 
-APP_VERSION = "v3.0.23.dev1"
+APP_VERSION = "v3.0.23.dev2"
 
 IS_DEV = os.environ.get("ZEITERFASSUNG_DEV_MODE") == "1"
 if IS_DEV:
@@ -6228,6 +6228,28 @@ def _render_admin_teams_inline(teams, all_users, team_members, team_leads=None, 
             f'</div>'
             for u in all_users
         )
+        _is_sysadmin_for_members = bool(u and u.get("admin_role") == "sysadmin")
+        if _is_sysadmin_for_members:
+            _members_block = f'''
+              <form method="post" action="/admin/teams">
+                <input type="hidden" name="action" value="members">
+                <input type="hidden" name="team_id" value="{tid}">
+                <p style="font-size:13px;font-weight:600;margin-bottom:8px;">{t('admin.team_members')}</p>
+                {checkboxes}
+                <div style="margin-top:12px;">
+                  <button class="btn primary btn-sm" type="submit">{t('btn.save')}</button>
+                </div>
+              </form>
+            '''
+        else:
+            _member_list_html = "".join(
+                f'<li>{_html.escape(mu["display_name"] or mu["username"])}{" 👑" if mu["id"] in lead_ids_for_team else ""}</li>'
+                for mu in all_users if mu["id"] in member_ids
+            ) or f'<li style="color:var(--mu);">{t("admin.no_data")}</li>'
+            _members_block = f'''
+              <p style="font-size:13px;font-weight:600;margin-bottom:8px;">{t('admin.team_members')}</p>
+              <ul style="margin:0 0 8px 20px;padding:0;font-size:13px;">{_member_list_html}</ul>
+            '''
         team_rows += f"""
         <div class="acc" style="margin-bottom:8px;">
           <button class="acc-hdr" type="button"
@@ -6244,15 +6266,7 @@ def _render_admin_teams_inline(teams, all_users, team_members, team_leads=None, 
           </button>
           <div class="acc-body" id="tm-body-{tid}">
             <div class="acc-inner">
-              <form method="post" action="/admin/teams">
-                <input type="hidden" name="action" value="members">
-                <input type="hidden" name="team_id" value="{tid}">
-                <p style="font-size:13px;font-weight:600;margin-bottom:8px;">{t('admin.team_members')}</p>
-                {checkboxes}
-                <div style="margin-top:12px;">
-                  <button class="btn primary btn-sm" type="submit">{t('btn.save')}</button>
-                </div>
-              </form>
+              {_members_block}
               <div style="margin-top:8px;">
                 <form method="post" action="/admin/teams" style="margin:0;"
                       onsubmit="return confirm('{t('confirm.delete')}')">
@@ -6368,9 +6382,9 @@ def _render_admin_teams_inline(teams, all_users, team_members, team_leads=None, 
     else:
         _team_wizard_card_html = ""
 
-    return f"""
-      <!-- Team-Wizard -->
-      {_team_wizard_card_html}
+    _manual_team_form = ""
+    if u and u.get("admin_role") == "sysadmin":
+        _manual_team_form = f'''
       <!-- Neues Team (manuell) -->
       <div style="background:var(--ca);border:1px solid var(--br);border-radius:10px;
                   padding:16px;margin-bottom:1.5rem;">
@@ -6397,6 +6411,12 @@ def _render_admin_teams_inline(teams, all_users, team_members, team_leads=None, 
           </div>
         </form>
       </div>
+        '''
+
+    return f"""
+      <!-- Team-Wizard -->
+      {_team_wizard_card_html}
+      {_manual_team_form}
       <!-- Teams Liste -->
       {team_rows if team_rows else f'<p style="color:var(--mu);">{t("admin.no_teams")}</p>'}"""
 

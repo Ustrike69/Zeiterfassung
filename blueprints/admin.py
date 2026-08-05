@@ -690,16 +690,32 @@ def _export_filename(prefix: str, date_from: str, date_to: str) -> str:
 
 
 @admin_bp.get("/admin/users")
-@sysadmin_required
+@staffing_assign_required
 def admin_users():
     from app import bootstrap, flash_html, layout, _fmt_date_de, APP_VERSION
     bootstrap()
     u = current_user()
     db = connect()
-    users = db.execute(
-        "SELECT id, username, display_name, is_admin, is_active, vacation_carryover_exception, "
-        "contouring_enabled, contouring_start_date, created_at FROM users ORDER BY username"
-    ).fetchall()
+    if u.get("admin_role") == "team_admin":
+        _restriction = u.get("team_restriction") or ""
+        _ids = [x for x in _restriction.split(",") if x.strip().isdigit()]
+        if _ids:
+            _ph = ",".join("?" * len(_ids))
+            users = db.execute(
+                f"SELECT DISTINCT u.id, u.username, u.display_name, u.is_admin, u.is_active, "
+                f"u.vacation_carryover_exception, u.contouring_enabled, u.contouring_start_date, "
+                f"u.created_at FROM users u "
+                f"JOIN user_teams ut ON ut.user_id=u.id "
+                f"WHERE ut.team_id IN ({_ph}) ORDER BY u.username",
+                _ids
+            ).fetchall()
+        else:
+            users = []
+    else:
+        users = db.execute(
+            "SELECT id, username, display_name, is_admin, is_active, vacation_carryover_exception, "
+            "contouring_enabled, contouring_start_date, created_at FROM users ORDER BY username"
+        ).fetchall()
     db.close()
 
     trs = ""
@@ -2711,17 +2727,20 @@ def admin_home():
     _html_regional  = _tab(_render_regional_section(), "system") if _is_sysadm else ""
     _html_backup    = _tab(_render_backup_section(), "system") if _is_sysadm else ""
 
-    # User-Export/Import Dropdowns (für acc-user benötigt)
-    _ue_db = connect()
-    _ue_users = _ue_db.execute(
-        "SELECT id, username, display_name FROM users WHERE is_active=1 ORDER BY username"
-    ).fetchall()
-    _ue_db.close()
-    user_export_opts = "".join(
-        f'<option value="{_uu["id"]}">{_html.escape(_uu["display_name"] or _uu["username"])}</option>'
-        for _uu in _ue_users
-    )
-    user_import_opts = user_export_opts
+    # User-Export/Import Dropdowns (für acc-user benötigt) — nur sysadmin
+    user_export_opts = ""
+    user_import_opts = ""
+    if _is_sysadm:
+        _ue_db = connect()
+        _ue_users = _ue_db.execute(
+            "SELECT id, username, display_name FROM users WHERE is_active=1 ORDER BY username"
+        ).fetchall()
+        _ue_db.close()
+        user_export_opts = "".join(
+            f'<option value="{_uu["id"]}">{_html.escape(_uu["display_name"] or _uu["username"])}</option>'
+            for _uu in _ue_users
+        )
+        user_import_opts = user_export_opts
     _html_bot       = _tab(_render_bot_section(), "system") if _is_sysadm else ""
     _html_update    = _tab(_render_update_section(), "system") if _is_sysadm else ""
     _html_ot_defs   = _tab(_render_overtime_defaults_section(), "system") if _is_sysadm else ""
@@ -2864,6 +2883,43 @@ document.addEventListener('DOMContentLoaded',function(){{
         </div>
       </div>
     </div>"""
+
+    _user_backup_section = ""
+    if _is_sysadm:
+        _user_backup_section = f"""
+          <hr style="margin:16px 0;">
+          <div style="font-size:13px;font-weight:700;margin-bottom:8px;">{t('admin.backup_user_title')}</div>
+          <p class="small" style="color:var(--mu);margin-bottom:10px;">{t('admin.backup_user_hint')}</p>
+          <div style="font-size:13px;font-weight:600;margin-bottom:6px;">{t('admin.backup_user_export_title')}</div>
+          <form method="get" action="/admin/backup/user/export" style="display:flex;gap:8px;align-items:flex-end;flex-wrap:wrap;margin-bottom:18px;">
+            <div>
+              <label style="font-size:12px;">{t('admin.users_title')}</label><br>
+              <select name="uid" style="font-size:13px;padding:4px 8px;">{user_export_opts}</select>
+            </div>
+            <button class="btn btn-sm" type="submit">&#11015; {t('btn.export')} (.json)</button>
+          </form>
+          <div style="font-size:13px;font-weight:600;margin-bottom:6px;">{t('admin.backup_user_import_title')}</div>
+          <p class="small" style="color:var(--mu);margin-bottom:8px;">{t('admin.backup_user_import_hint')}</p>
+          <div style="display:flex;gap:10px;flex-wrap:wrap;margin-bottom:8px;">
+            <div>
+              <label style="font-size:12px;">{t('admin.backup_user_file_label')}</label><br>
+              <input type="file" id="user-import-file" accept=".json" style="font-size:13px;">
+            </div>
+            <div>
+              <label style="font-size:12px;">{t('admin.backup_user_target')}</label><br>
+              <select id="user-import-target" style="font-size:13px;padding:4px 8px;">{user_import_opts}</select>
+            </div>
+            <div style="padding-top:18px;">
+              <button class="btn btn-sm" type="button" onclick="userImportPreview()">{t('admin.backup_preview_btn')}</button>
+            </div>
+          </div>
+          <div id="user-import-preview" style="display:none;background:var(--sf);border:1px solid var(--bd);border-radius:var(--rs);padding:10px;margin-bottom:10px;font-size:13px;"></div>
+          <form method="post" action="/admin/backup/user/import" enctype="multipart/form-data" id="user-import-form">
+            <input type="hidden" name="target_uid" id="user-import-target-hidden">
+            <input type="file" name="user_file" id="user-import-file-hidden" style="display:none;" accept=".json">
+            <button class="btn primary btn-sm" type="submit" id="user-import-confirm" style="display:none;" onclick="return prepareUserImport()">&#11014; {t('btn.import')}</button>
+          </form>
+        """
 
     body = f"""
     {flash_html()}
@@ -3026,39 +3082,7 @@ function filterVacTable(query){{
             </table>
           </div>
           <div class="small" style="color:var(--mu);margin-top:6px;">{t('admin.cant_delete_own')}</div>
-
-          <hr style="margin:16px 0;">
-          <div style="font-size:13px;font-weight:700;margin-bottom:8px;">{t('admin.backup_user_title')}</div>
-          <p class="small" style="color:var(--mu);margin-bottom:10px;">{t('admin.backup_user_hint')}</p>
-          <div style="font-size:13px;font-weight:600;margin-bottom:6px;">{t('admin.backup_user_export_title')}</div>
-          <form method="get" action="/admin/backup/user/export" style="display:flex;gap:8px;align-items:flex-end;flex-wrap:wrap;margin-bottom:18px;">
-            <div>
-              <label style="font-size:12px;">{t('admin.users_title')}</label><br>
-              <select name="uid" style="font-size:13px;padding:4px 8px;">{user_export_opts}</select>
-            </div>
-            <button class="btn btn-sm" type="submit">&#11015; {t('btn.export')} (.json)</button>
-          </form>
-          <div style="font-size:13px;font-weight:600;margin-bottom:6px;">{t('admin.backup_user_import_title')}</div>
-          <p class="small" style="color:var(--mu);margin-bottom:8px;">{t('admin.backup_user_import_hint')}</p>
-          <div style="display:flex;gap:10px;flex-wrap:wrap;margin-bottom:8px;">
-            <div>
-              <label style="font-size:12px;">{t('admin.backup_user_file_label')}</label><br>
-              <input type="file" id="user-import-file" accept=".json" style="font-size:13px;">
-            </div>
-            <div>
-              <label style="font-size:12px;">{t('admin.backup_user_target')}</label><br>
-              <select id="user-import-target" style="font-size:13px;padding:4px 8px;">{user_import_opts}</select>
-            </div>
-            <div style="padding-top:18px;">
-              <button class="btn btn-sm" type="button" onclick="userImportPreview()">{t('admin.backup_preview_btn')}</button>
-            </div>
-          </div>
-          <div id="user-import-preview" style="display:none;background:var(--sf);border:1px solid var(--bd);border-radius:var(--rs);padding:10px;margin-bottom:10px;font-size:13px;"></div>
-          <form method="post" action="/admin/backup/user/import" enctype="multipart/form-data" id="user-import-form">
-            <input type="hidden" name="target_uid" id="user-import-target-hidden">
-            <input type="file" name="user_file" id="user-import-file-hidden" style="display:none;" accept=".json">
-            <button class="btn primary btn-sm" type="submit" id="user-import-confirm" style="display:none;" onclick="return prepareUserImport()">&#11014; {t('btn.import')}</button>
-          </form>
+          {_user_backup_section}
         </div>
       </div>
     </div>
@@ -6445,9 +6469,16 @@ def admin_regional_save():
 def admin_teams():
     from app import bootstrap, add_flash, layout, _send_mail_simple, _feature_enabled
     bootstrap()
+    u = current_user()
     db = connect()
     if request.method == "POST":
         action = request.form.get("action")
+        if action == "create" and u.get("admin_role") != "sysadmin":
+            db.close()
+            abort(403)
+        if action == "members" and u.get("admin_role") != "sysadmin":
+            db.close()
+            abort(403)
         if action == "create":
             name  = request.form.get("name", "").strip()
             desc  = request.form.get("description", "").strip()
