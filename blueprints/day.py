@@ -99,7 +99,8 @@ def day_detail(day: str):
         next_day = day
 
     day_locked = _is_day_locked(u["id"], day)
-    trip_html = _business_trip_section(day, trip, locked=day_locked)
+    _trips_enabled = _team_settings["business_trips_enabled"]
+    trip_html = _business_trip_section(day, trip, locked=day_locked) if _trips_enabled else ""
 
     _WD_DE = ["Montag", "Dienstag", "Mittwoch", "Donnerstag", "Freitag", "Samstag", "Sonntag"]
     weekday_de = _WD_DE[dcur.weekday()]
@@ -428,7 +429,7 @@ syncDayBemerkung(document.getElementById("day_type_sel"));
         {f'<span style="background:{abs_row["type_color"] or "#6366f1"};color:#fff;border-radius:4px;padding:2px 8px;font-size:12px;">🏖 {_html.escape(abs_row["type_name"])}</span>' if abs_row else ""}
         <a class="btn btn-sm" href="/">← {t('nav.home')}</a>
         <a class="btn btn-sm" href="/absences?date={day}" title="{t('dashboard.absences')}">🏖</a>
-        <a class="btn btn-sm" href="/business_trips" title="{t('dashboard.business_trips')}">✈</a>
+        {f'<a class="btn btn-sm" href="/business_trips" title="{t("dashboard.business_trips")}">✈</a>' if _trips_enabled else ""}
         <a class="btn btn-sm" href="/calendar?y={day[:4]}&m={int(day[5:7])}">Kalender</a>
       </div>
     </div>

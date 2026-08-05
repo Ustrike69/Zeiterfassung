@@ -80,7 +80,12 @@ def login_post():
     _ldb = _db_connect()
     _lrow = _ldb.execute("SELECT language FROM users WHERE id=?", (u["id"],)).fetchone()
     _ldb.close()
-    _lang = (_lrow["language"] if _lrow and _lrow["language"] else "de") or "de"
+    if _lrow and _lrow["language"]:
+        _lang = _lrow["language"]
+    else:
+        from app import _get_user_team_settings
+        _team_lang = _get_user_team_settings(u["id"]).get("default_language")
+        _lang = _team_lang or "de"
 
     # 2FA check
     totp_row = get_totp_row(u["id"])
@@ -159,7 +164,12 @@ def login_2fa_post():
     _ldb = _db_connect()
     _lrow = _ldb.execute("SELECT language FROM users WHERE id=?", (user_id,)).fetchone()
     _ldb.close()
-    _final_lang = (_lrow["language"] if _lrow and _lrow["language"] else "de") or "de"
+    if _lrow and _lrow["language"]:
+        _final_lang = _lrow["language"]
+    else:
+        from app import _get_user_team_settings
+        _team_lang = _get_user_team_settings(user_id).get("default_language")
+        _final_lang = _team_lang or "de"
 
     session.clear()
     session.permanent = True

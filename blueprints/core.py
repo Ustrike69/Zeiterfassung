@@ -940,9 +940,10 @@ def index():
     missing_count = len(_get_missing_entry_days(u["id"], year))
     missing_color = "var(--danger)" if missing_count > 0 else "var(--ok)"
 
-    # Kontierung
+    # Kontierung — Team-Einstellung hat Vorrang vor individueller Einstellung
+    _team_settings_k = _get_user_team_settings(u["id"])
     contouring_info = _get_contouring_info(u["id"])
-    contouring_enabled = contouring_info["enabled"]
+    contouring_enabled = contouring_info["enabled"] and _team_settings_k["kontierung_enabled"]
     contouring_start = contouring_info["start_date"]
     uncontoured_count = len(_get_uncontoured_days(u["id"], year))
     uc_color = "var(--danger)" if uncontoured_count > 0 else "var(--ok)"

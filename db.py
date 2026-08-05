@@ -791,11 +791,13 @@ def init_db():
 
     # v3.0.21.dev1 – Team-Einstellungen (Flextag-Name, Zeiterfassungsmodus,
     # Dienstreisen/Kontierung abschaltbar)
+    # v3.0.22.dev1 – Team-Standardsprache
     for col, defn in [
         ("flextag_label", "TEXT DEFAULT NULL"),
         ("time_tracking_mode", "TEXT DEFAULT 'daily'"),
         ("business_trips_enabled", "INTEGER DEFAULT 1"),
         ("kontierung_enabled", "INTEGER DEFAULT 1"),
+        ("default_language", "TEXT DEFAULT NULL"),
     ]:
         if not _col_exists(db, "teams", col):
             db.execute(f"ALTER TABLE teams ADD COLUMN {col} {defn}")

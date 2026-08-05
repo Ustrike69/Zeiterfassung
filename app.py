@@ -37,7 +37,7 @@ from blueprints.dev import dev_bp
 from blueprints.my_schedule import my_schedule_bp
 
 
-APP_VERSION = "v3.0.22"
+APP_VERSION = "v3.0.22.dev1"
 
 IS_DEV = os.environ.get("ZEITERFASSUNG_DEV_MODE") == "1"
 if IS_DEV:
@@ -6319,6 +6319,14 @@ def _render_admin_teams_inline(teams, all_users, team_members, team_leads=None) 
                     <label><input type="checkbox" name="kontierung_enabled" value="1"
                            {"checked" if tm["kontierung_enabled"] else ""}> Kontierung aktiv</label>
                   </div>
+                  <div style="margin-bottom:8px;">
+                    <label style="font-size:12px;color:var(--mu);">Standard-Sprache für neue Team-Mitglieder</label><br>
+                    <select name="default_language">
+                      <option value=""{" selected" if not tm["default_language"] else ""}>— Keine Vorgabe (Systemstandard) —</option>
+                      <option value="de"{" selected" if tm["default_language"]=="de" else ""}>Deutsch</option>
+                      <option value="en"{" selected" if tm["default_language"]=="en" else ""}>English</option>
+                    </select>
+                  </div>
                   <button class="btn btn-sm primary" type="submit">{t('btn.save')}</button>
                 </form>
               </details>
@@ -7413,7 +7421,8 @@ def _get_user_team_settings(user_id: int) -> dict:
     try:
         rows = db.execute("""
             SELECT t.flextag_label, t.time_tracking_mode,
-                   t.business_trips_enabled, t.kontierung_enabled
+                   t.business_trips_enabled, t.kontierung_enabled,
+                   t.default_language
             FROM teams t JOIN user_teams ut ON ut.team_id=t.id
             WHERE ut.user_id=?
         """, (user_id,)).fetchall()
@@ -7423,17 +7432,20 @@ def _get_user_team_settings(user_id: int) -> dict:
         return {
             "flextag_label": None, "time_tracking_mode": "daily",
             "business_trips_enabled": True, "kontierung_enabled": True,
+            "default_language": None,
         }
     flextag_label = next((r["flextag_label"] for r in rows if r["flextag_label"]), None)
     modes = {r["time_tracking_mode"] or "daily" for r in rows}
     time_tracking_mode = "deviation" if modes == {"deviation"} else "daily"
     business_trips_enabled = all(r["business_trips_enabled"] for r in rows)
     kontierung_enabled = all(r["kontierung_enabled"] for r in rows)
+    default_language = next((r["default_language"] for r in rows if r["default_language"]), None)
     return {
         "flextag_label": flextag_label,
         "time_tracking_mode": time_tracking_mode,
         "business_trips_enabled": business_trips_enabled,
         "kontierung_enabled": kontierung_enabled,
+        "default_language": default_language,
     }
 
 

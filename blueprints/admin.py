@@ -6530,12 +6530,16 @@ def admin_teams():
                 time_tracking_mode = "daily"
             business_trips_enabled = 1 if request.form.get("business_trips_enabled") == "1" else 0
             kontierung_enabled = 1 if request.form.get("kontierung_enabled") == "1" else 0
+            default_language = (request.form.get("default_language") or "").strip() or None
+            if default_language not in (None, "de", "en"):
+                default_language = None
             db.execute(
                 """UPDATE teams SET flextag_label=?, time_tracking_mode=?,
-                       business_trips_enabled=?, kontierung_enabled=?
+                       business_trips_enabled=?, kontierung_enabled=?,
+                       default_language=?
                    WHERE id=?""",
                 (flextag_label, time_tracking_mode, business_trips_enabled,
-                 kontierung_enabled, tid)
+                 kontierung_enabled, default_language, tid)
             )
             db.commit()
             add_flash("Team-Einstellungen gespeichert.", "success")
