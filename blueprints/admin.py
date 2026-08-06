@@ -1259,11 +1259,13 @@ def admin_users_edit(user_id: int):
     if user_id != u["id"]:
         _target_name_b = _html.escape(r["username"])
         _editing_other_banner = f'''
-        <div style="background:#f59e0b;color:#1c1917;padding:10px 16px;
-             border-radius:8px;font-weight:600;margin-bottom:16px;
-             display:flex;align-items:center;gap:8px;">
+        <div style="position:fixed;top:0;left:0;right:0;z-index:9998;
+             background:#f59e0b;color:#1c1917;padding:10px 16px;
+             font-weight:600;display:flex;align-items:center;justify-content:center;
+             gap:8px;box-shadow:0 2px 8px rgba(0,0,0,.3);text-align:center;">
           ✏️ Du bearbeitest gerade die Einstellungen von <strong>{_target_name_b}</strong>
         </div>
+        <div style="height:44px;"></div>
         '''
 
     body = f'''
@@ -1978,11 +1980,13 @@ def admin_user_schedule(uid: int):
     if uid != u["id"]:
         _target_name_b = _html.escape(display)
         _editing_other_banner = f'''
-        <div style="background:#f59e0b;color:#1c1917;padding:10px 16px;
-             border-radius:8px;font-weight:600;margin-bottom:16px;
-             display:flex;align-items:center;gap:8px;">
+        <div style="position:fixed;top:0;left:0;right:0;z-index:9998;
+             background:#f59e0b;color:#1c1917;padding:10px 16px;
+             font-weight:600;display:flex;align-items:center;justify-content:center;
+             gap:8px;box-shadow:0 2px 8px rgba(0,0,0,.3);text-align:center;">
           ✏️ Du bearbeitest gerade die Einstellungen von <strong>{_target_name_b}</strong>
         </div>
+        <div style="height:44px;"></div>
         '''
     body = f"""
     {flash_html()}
@@ -2104,11 +2108,13 @@ def admin_user_presets(user_id: int):
     if user_id != u["id"]:
         _target_name_b = _html.escape(display)
         _editing_other_banner = f'''
-        <div style="background:#f59e0b;color:#1c1917;padding:10px 16px;
-             border-radius:8px;font-weight:600;margin-bottom:16px;
-             display:flex;align-items:center;gap:8px;">
+        <div style="position:fixed;top:0;left:0;right:0;z-index:9998;
+             background:#f59e0b;color:#1c1917;padding:10px 16px;
+             font-weight:600;display:flex;align-items:center;justify-content:center;
+             gap:8px;box-shadow:0 2px 8px rgba(0,0,0,.3);text-align:center;">
           ✏️ Du bearbeitest gerade die Einstellungen von <strong>{_target_name_b}</strong>
         </div>
+        <div style="height:44px;"></div>
         '''
     body = f"""
     {flash_html()}
