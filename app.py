@@ -38,7 +38,7 @@ from blueprints.my_schedule import my_schedule_bp
 from blueprints.ai_assistant import ai_assistant_bp
 
 
-APP_VERSION = "v3.0.25.dev12"
+APP_VERSION = "v3.0.25.dev13"
 
 IS_DEV = os.environ.get("ZEITERFASSUNG_DEV_MODE") == "1"
 if IS_DEV:
@@ -728,6 +728,26 @@ def layout(title, body, user, version, show_back=True):
             f'padding:4px 12px;cursor:pointer;font-weight:600;font-size:14px;">{t("admin.impersonate_stop")}</button>'
             '</form></div>'
         )
+    elif session.get("editing_user_id") and user:
+        _edb = connect()
+        _edit_target = _edb.execute(
+            "SELECT display_name, username FROM users WHERE id=?",
+            (session["editing_user_id"],)
+        ).fetchone()
+        _edb.close()
+        if _edit_target:
+            _edit_name = _html.escape(_edit_target["display_name"] or _edit_target["username"])
+            banner = (
+                '<div style="background:#f59e0b;color:#1c1917;padding:10px 16px;text-align:center;'
+                'font-weight:600;display:flex;align-items:center;justify-content:center;gap:16px;flex-wrap:wrap;">'
+                f'<span>✏️ Du bearbeitest gerade die Einstellungen von <strong>{_edit_name}</strong></span>'
+                '<form method="post" action="/admin/editing/stop" style="display:inline;">'
+                f'<button type="submit" style="background:#1c1917;color:#fef3c7;border:none;border-radius:6px;'
+                f'padding:4px 12px;cursor:pointer;font-weight:600;font-size:14px;">Fertig</button>'
+                '</form></div>'
+            )
+        else:
+            session.pop("editing_user_id", None)
     cfg = _get_app_config()
     accent = cfg.get("accent_color") or ""
     nav_color = cfg.get("nav_color") or ""

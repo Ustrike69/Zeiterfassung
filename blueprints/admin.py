@@ -1100,6 +1100,12 @@ def admin_users_edit(user_id: int):
         if _visible is not None and user_id not in _visible:
             abort(403)
 
+    from flask import session as _flask_session
+    if user_id != u["id"]:
+        _flask_session["editing_user_id"] = user_id
+    else:
+        _flask_session.pop("editing_user_id", None)
+
     active_checked = "checked" if r["is_active"] else ""
     admin_only_checked = "checked" if r["admin_only"] else ""
     tsd_val = str(r["tracking_start_date"] or "")[:10]
@@ -1397,22 +1403,8 @@ def admin_users_edit(user_id: int):
             f'</div>'
         )
 
-    _editing_other_banner = ""
-    if user_id != u["id"]:
-        _target_name_b = _html.escape(r["username"])
-        _editing_other_banner = f'''
-        <div style="position:fixed;top:0;left:0;right:0;z-index:9998;
-             background:#f59e0b;color:#1c1917;padding:10px 16px;
-             font-weight:600;display:flex;align-items:center;justify-content:center;
-             gap:8px;box-shadow:0 2px 8px rgba(0,0,0,.3);text-align:center;">
-          ✏️ Du bearbeitest gerade die Einstellungen von <strong>{_target_name_b}</strong>
-        </div>
-        <div style="height:44px;"></div>
-        '''
-
     body = f'''
     {flash_html()}
-    {_editing_other_banner}
     {FORM_ASSETS_JS}
     <div style="margin-bottom:12px;">
       <a href="/admin" class="btn btn-sm">← {t('nav.admin')}</a>
@@ -1915,6 +1907,11 @@ def admin_user_permissions_save(user_id: int):
         _visible = _get_visible_user_ids(u)
         if _visible is not None and user_id not in _visible:
             abort(403)
+    from flask import session as _flask_session
+    if user_id != u["id"]:
+        _flask_session["editing_user_id"] = user_id
+    else:
+        _flask_session.pop("editing_user_id", None)
     db = connect()
     for field, _label in _PERM_DEFS:
         raw = request.form.get(field, "")
@@ -2097,6 +2094,12 @@ def admin_user_schedule(uid: int):
         abort(404)
     display = target["display_name"] or target["username"]
 
+    from flask import session as _flask_session
+    if uid != u["id"]:
+        _flask_session["editing_user_id"] = uid
+    else:
+        _flask_session.pop("editing_user_id", None)
+
     if request.method == "POST":
         valid_from = (request.form.get("valid_from") or "").strip() or datetime.date.today().isoformat()
         blocks = _parse_sched_blocks_from_form(request.form)
@@ -2141,21 +2144,8 @@ def admin_user_schedule(uid: int):
 
     blocks_html = _sched_daily_blocks_html(sched_id, "daily")
     vf = sched.get("valid_from") or datetime.date.today().isoformat()
-    _editing_other_banner = ""
-    if uid != u["id"]:
-        _target_name_b = _html.escape(display)
-        _editing_other_banner = f'''
-        <div style="position:fixed;top:0;left:0;right:0;z-index:9998;
-             background:#f59e0b;color:#1c1917;padding:10px 16px;
-             font-weight:600;display:flex;align-items:center;justify-content:center;
-             gap:8px;box-shadow:0 2px 8px rgba(0,0,0,.3);text-align:center;">
-          ✏️ Du bearbeitest gerade die Einstellungen von <strong>{_target_name_b}</strong>
-        </div>
-        <div style="height:44px;"></div>
-        '''
     body = f"""
     {flash_html()}
-    {_editing_other_banner}
     <div style="max-width:700px;margin:1.5rem auto;">
       <div style="margin-bottom:1rem;">
         <a href="/admin/users/{uid}/edit" class="btn btn-sm">← {_html.escape(display)}</a>
@@ -2189,6 +2179,13 @@ def admin_user_presets(user_id: int):
     if not target:
         db.close()
         abort(404)
+
+    from flask import session as _flask_session
+    if user_id != u["id"]:
+        _flask_session["editing_user_id"] = user_id
+    else:
+        _flask_session.pop("editing_user_id", None)
+
     if request.method == "POST":
         action = request.form.get("action")
         if action == "add":
@@ -2263,21 +2260,8 @@ def admin_user_presets(user_id: int):
         f"<th></th></tr></thead><tbody>{presets_rows}</tbody></table>"
         if presets else f"<p style='color:var(--mu);font-size:13px;margin-bottom:12px;'>{t('settings.preset_hint')}</p>"
     )
-    _editing_other_banner = ""
-    if user_id != u["id"]:
-        _target_name_b = _html.escape(display)
-        _editing_other_banner = f'''
-        <div style="position:fixed;top:0;left:0;right:0;z-index:9998;
-             background:#f59e0b;color:#1c1917;padding:10px 16px;
-             font-weight:600;display:flex;align-items:center;justify-content:center;
-             gap:8px;box-shadow:0 2px 8px rgba(0,0,0,.3);text-align:center;">
-          ✏️ Du bearbeitest gerade die Einstellungen von <strong>{_target_name_b}</strong>
-        </div>
-        <div style="height:44px;"></div>
-        '''
     body = f"""
     {flash_html()}
-    {_editing_other_banner}
     <div style='max-width:700px;margin:1.5rem auto;'>
       <div style='margin-bottom:1rem;'>
         <a href='/admin/users/{user_id}/edit' class='btn btn-sm'>← {_html.escape(display)}</a>
@@ -2356,6 +2340,12 @@ def admin_vacation_carryover(user_id: int):
     db.close()
     if not target:
         abort(404)
+
+    from flask import session as _flask_session
+    if user_id != u["id"]:
+        _flask_session["editing_user_id"] = user_id
+    else:
+        _flask_session.pop("editing_user_id", None)
 
     display = target["display_name"] or target["username"]
     exception_on = int(target["vacation_carryover_exception"] or 0)
@@ -2515,6 +2505,14 @@ def admin_impersonate_stop():
     return redirect(url_for("admin.admin_home"))
 
 
+@admin_bp.post("/admin/editing/stop")
+@login_required
+def admin_editing_stop():
+    from flask import session as _flask_session
+    _flask_session.pop("editing_user_id", None)
+    return redirect(url_for("admin.admin_home") + "#acc-users")
+
+
 # ─── Admin: Zeitschema bearbeiten / löschen ──────────────────────────────────
 
 
@@ -2529,6 +2527,12 @@ def admin_schedule_edit(user_id: int, schedule_id: str):
     db.close()
     if not target:
         abort(404)
+
+    from flask import session as _flask_session
+    if user_id != u["id"]:
+        _flask_session["editing_user_id"] = user_id
+    else:
+        _flask_session.pop("editing_user_id", None)
 
     if schedule_id == "new":
         sched = _normalize_schedule({})
@@ -2763,6 +2767,8 @@ def admin_home():
     from app import bootstrap, flash_html, layout, _date_input, _fmt_minutes, _get_user_schedule_for_day, _get_visible_user_ids, _feature_enabled, _get_timezone, _t_month_short, _fmt_backup_size, _get_backup_config, _get_mail_config, _REGION_LABEL, _render_per_user_settings_section, _render_admin_overtime_section, _render_admin_absences_section, _render_appearance_section, _render_regional_section, _render_backup_section, _render_bot_section, _render_update_section, _render_overtime_defaults_section, _render_features_section, _render_school_holidays_section, _render_admin_teams_inline, _render_admin_staffing_inline, APP_VERSION
     bootstrap()
     u = current_user()
+    from flask import session as _flask_session
+    _flask_session.pop("editing_user_id", None)
     today = datetime.date.today()
     today_iso = today.isoformat()
 
