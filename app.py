@@ -38,7 +38,7 @@ from blueprints.my_schedule import my_schedule_bp
 from blueprints.ai_assistant import ai_assistant_bp
 
 
-APP_VERSION = "v3.0.25.dev8"
+APP_VERSION = "v3.0.25.dev9"
 
 IS_DEV = os.environ.get("ZEITERFASSUNG_DEV_MODE") == "1"
 if IS_DEV:
@@ -7736,15 +7736,17 @@ def _get_user_enabled_absence_type_ids(user_id: int) -> list[int]:
 
 
 def _get_user_permission(user_id: int, perm_name: str) -> bool:
-    """Prüft eine der drei neuen Selbstbearbeitungs-Berechtigungen.
+    """Prüft eine der vier Selbstbearbeitungs-Berechtigungen.
     Individuelle User-Einstellung hat Vorrang vor Team-Standard.
     Ohne jede Einstellung: False (nur team_admin+ darf ändern)."""
     _user_col_map = {
+        "schedule": "schedule_self_edit",
         "vacation_entitlement": "vacation_entitlement_self_edit",
         "vacation_carryover": "vacation_carryover_self_edit",
         "balance_start": "balance_start_self_edit",
     }
     _team_col_map = {
+        "schedule": "schedule_self_edit_enabled",
         "vacation_entitlement": "vacation_entitlement_self_edit_enabled",
         "vacation_carryover": "vacation_carryover_self_edit_enabled",
         "balance_start": "balance_start_self_edit_enabled",

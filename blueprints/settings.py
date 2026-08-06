@@ -261,7 +261,7 @@ def settings_view():
             _can_self_edit = False
     except Exception:
         pass
-    _can_self_edit = _can_self_edit and _get_user_team_settings(u["id"]).get("schedule_self_edit_enabled", True)
+    _can_self_edit = _can_self_edit and _get_user_permission(u["id"], "schedule")
 
     # Presets für Settings-Seite laden
     _set_presets_db = connect()
@@ -1145,12 +1145,11 @@ def settings_reminder_save():
 def settings_schedule_edit(sid: int):
     from app import (bootstrap, add_flash, _parse_sched_form, _parse_sched_blocks_from_form,
                       _sched_save_blocks, _sched_save_exceptions_from_form,
-                      _get_user_allowed_schedule_modes, _get_user_team_settings)
+                      _get_user_allowed_schedule_modes, _get_user_permission)
     bootstrap()
     u = current_user()
 
-    _team_settings_se = _get_user_team_settings(u["id"])
-    if not _team_settings_se.get("schedule_self_edit_enabled", True):
+    if not _get_user_permission(u["id"], "schedule"):
         add_flash(t("settings.schedule_readonly"), "warning")
         return redirect(url_for("settings.settings_view") + "#acc-zeit")
 
@@ -1210,12 +1209,11 @@ def settings_schedule_add():
     from app import (bootstrap, add_flash, _parse_sched_form, _parse_sched_blocks_from_form,
                       _sched_save_blocks, _sched_save_exceptions_from_form,
                       _sched_save_to_db, _set_pref_auto_breaks, _get_user_allowed_schedule_modes,
-                      _get_user_team_settings)
+                      _get_user_permission)
     bootstrap()
     u = current_user()
 
-    _team_settings_sa = _get_user_team_settings(u["id"])
-    if not _team_settings_sa.get("schedule_self_edit_enabled", True):
+    if not _get_user_permission(u["id"], "schedule"):
         add_flash(t("settings.schedule_readonly"), "warning")
         return redirect(url_for("settings.settings_view") + "#acc-zeit")
 

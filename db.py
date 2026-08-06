@@ -612,10 +612,12 @@ def init_db():
 
     # v3.0.25.dev7 – Pro-User-Override fuer Selbstbearbeitungs-Berechtigungen
     # (NULL = Team-Standard uebernehmen)
+    # v3.0.25.dev9 – schedule_self_edit ergaenzt (vierte Berechtigung)
     for col, defn in [
         ("vacation_entitlement_self_edit", "INTEGER DEFAULT NULL"),
         ("vacation_carryover_self_edit", "INTEGER DEFAULT NULL"),
         ("balance_start_self_edit", "INTEGER DEFAULT NULL"),
+        ("schedule_self_edit", "INTEGER DEFAULT NULL"),
     ]:
         if not _col_exists(db, "users", col):
             db.execute(f"ALTER TABLE users ADD COLUMN {col} {defn}")

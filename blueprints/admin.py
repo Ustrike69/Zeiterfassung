@@ -18,6 +18,13 @@ from translations import t
 
 admin_bp = Blueprint("admin", __name__)
 
+_PERM_DEFS = [
+    ("schedule_self_edit", "Eigenes Zeitschema bearbeiten"),
+    ("vacation_entitlement_self_edit", "Eigenen Urlaubsanspruch anpassen"),
+    ("vacation_carryover_self_edit", "Eigenen Urlaubsübertrag anpassen"),
+    ("balance_start_self_edit", "Eigenen Stundensaldo-Startwert anpassen"),
+]
+
 
 @admin_bp.post("/settings/admin-only")
 @login_required
@@ -767,7 +774,10 @@ def admin_users():
     <div class="card">
       <div style="display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap;">
         <h3 style="margin:0;">Benutzer</h3>
-        <a class="btn" href="/admin/users/new">+ Benutzer</a>
+        <div style="display:flex;gap:8px;flex-wrap:wrap;">
+          <a href="/admin/permissions-matrix" class="btn btn-sm">🔐 Berechtigungs-Matrix</a>
+          <a class="btn" href="/admin/users/new">+ Benutzer</a>
+        </div>
       </div>
       <table>
         <thead><tr><th>Name</th><th>Angelegt</th><th></th></tr></thead>
@@ -777,6 +787,66 @@ def admin_users():
     </div>
     '''
     return render_template_string(layout(f"{t('admin.title')}: {t('admin.users_title')}", body, u, APP_VERSION))
+
+
+@admin_bp.get("/admin/permissions-matrix")
+@timemanager_required
+def admin_permissions_matrix():
+    from app import bootstrap, layout, flash_html, APP_VERSION, _get_user_permission
+    from flask import render_template_string
+    import html as _html
+    bootstrap()
+    u = current_user()
+
+    db = connect()
+    if is_team_admin(u):
+        _restriction_pm = u.get("team_restriction") or ""
+        _ids_pm = [x for x in _restriction_pm.split(",") if x.strip().isdigit()]
+        if _ids_pm:
+            _ph_pm = ",".join("?" * len(_ids_pm))
+            users_pm = db.execute(f"""
+                SELECT DISTINCT u2.id, u2.username, u2.display_name
+                FROM users u2 JOIN user_teams ut ON ut.user_id=u2.id
+                WHERE ut.team_id IN ({_ph_pm}) AND u2.is_active=1
+                ORDER BY u2.display_name
+            """, _ids_pm).fetchall()
+        else:
+            users_pm = []
+    else:
+        users_pm = db.execute(
+            "SELECT id, username, display_name FROM users WHERE is_active=1 ORDER BY display_name"
+        ).fetchall()
+    db.close()
+
+    _perm_keys = ["schedule", "vacation_entitlement", "vacation_carryover", "balance_start"]
+    _perm_labels = ["Zeitschema", "Urlaubsanspruch", "Urlaubsübertrag", "Stundensaldo-Start"]
+
+    rows_html = ""
+    for usr in users_pm:
+        name = _html.escape(usr["display_name"] or usr["username"])
+        cells = ""
+        for pk in _perm_keys:
+            allowed = _get_user_permission(usr["id"], pk)
+            icon = "✅" if allowed else "❌"
+            cells += f'<td style="text-align:center;">{icon}</td>'
+        rows_html += f"<tr><td>{name}</td>{cells}</tr>"
+
+    header_cells = "".join(f"<th>{lbl}</th>" for lbl in _perm_labels)
+    body = f"""
+    {flash_html()}
+    <div class="card">
+      <h3 style="margin-top:0;">🔐 Berechtigungs-Matrix</h3>
+      <p class="small" style="color:var(--mu);">
+        ✅ = darf selbst ändern (Team-Standard oder individuell erlaubt),
+        ❌ = nur Admin darf ändern.
+      </p>
+      <table style="width:100%;border-collapse:collapse;font-size:13px;">
+        <thead><tr><th>Mitarbeiter</th>{header_cells}</tr></thead>
+        <tbody>{rows_html}</tbody>
+      </table>
+    </div>
+    """
+    return render_template_string(layout("Berechtigungs-Matrix", body, u, APP_VERSION))
 
 
 @admin_bp.get("/admin/users/new")
@@ -837,6 +907,29 @@ def admin_users_new():
         if _trow_td and _trow_td["default_tracking_start_date"]:
             _prefill_tracking_date = _trow_td["default_tracking_start_date"]
 
+    _perm_rows_new = "".join(
+        f'<div style="margin-bottom:8px;">'
+        f'<label style="font-size:12px;color:var(--mu);">{label}</label><br>'
+        f'<select name="{field}">'
+        f'<option value="" selected>Team-Standard übernehmen</option>'
+        f'<option value="1">Erlaubt</option>'
+        f'<option value="0">Gesperrt</option>'
+        f'</select></div>'
+        for field, label in _PERM_DEFS
+    )
+    _perm_section_new = f'''
+    <div style="margin:16px 0;padding:12px;background:var(--bg);border-radius:6px;">
+      <div style="font-size:12px;font-weight:600;color:var(--mu);margin-bottom:8px;">
+        Berechtigungen (was darf der neue User selbst ändern?)
+      </div>
+      <p class="small" style="color:var(--mu);margin-bottom:10px;">
+        Standardmäßig gilt der Team-Standard — im Regelfall dürfen nur
+        Team-Admins/Zeitmanager diese Werte ändern.
+      </p>
+      {_perm_rows_new}
+    </div>
+    '''
+
     body = f'''
     {flash_html()}
     {FORM_ASSETS_JS}
@@ -856,6 +949,7 @@ def admin_users_new():
         {_team_hint}
         {_admin_section}
         <label><input type="checkbox" name="is_active" value="1" checked> aktiv</label><br><br>
+        {_perm_section_new}
         <button class="btn primary" type="submit">Anlegen</button>
         <a class="btn" href="/admin/users">Abbrechen</a>
       </form>
@@ -903,6 +997,14 @@ def admin_users_new_post():
     except Exception:
         add_flash(t("flash.error.user_create_failed"), "error")
         return redirect(url_for("admin.admin_users_new"))
+
+    _pdb = connect()
+    for _field, _label in _PERM_DEFS:
+        _raw = request.form.get(_field, "")
+        _val = int(_raw) if _raw in ("0", "1") else None
+        _pdb.execute(f"UPDATE users SET {_field}=? WHERE id=?", (_val, new_id))
+    _pdb.commit()
+    _pdb.close()
 
     # Set role, admin_only, must_change_password, email
     user_email = (request.form.get("user_email") or "").strip()
@@ -980,7 +1082,7 @@ def admin_users_edit(user_id: int):
     bootstrap()
     u = current_user()
     db = connect()
-    r = db.execute("SELECT id, username, is_admin, is_active, tracking_start_date, admin_role, holiday_region, admin_only, enabled_absence_types, is_approver, approval_required_types, approver_id, team_restriction, end_date, balance_rollover, is_apprentice, vacation_entitlement_self_edit, vacation_carryover_self_edit, balance_start_self_edit FROM users WHERE id=?", (user_id,)).fetchone()
+    r = db.execute("SELECT id, username, is_admin, is_active, tracking_start_date, admin_role, holiday_region, admin_only, enabled_absence_types, is_approver, approval_required_types, approver_id, team_restriction, end_date, balance_rollover, is_apprentice, vacation_entitlement_self_edit, vacation_carryover_self_edit, balance_start_self_edit, schedule_self_edit FROM users WHERE id=?", (user_id,)).fetchone()
     _all_approvers = db.execute("SELECT id, username, display_name FROM users WHERE is_approver=1 AND is_active=1 ORDER BY username").fetchall()
     _all_teams_edit = db.execute("SELECT id, name FROM teams ORDER BY name").fetchall()
     _entitlements = db.execute("SELECT * FROM user_vacation_entitlement WHERE user_id=? ORDER BY valid_from DESC", (user_id,)).fetchall()
@@ -1254,20 +1356,38 @@ def admin_users_edit(user_id: int):
           {_ro('forfeit', t('admin.rollover_forfeit'))}
         </select>"""
 
-    def _perm_select(name, current_val):
-        def _opt(val, label):
-            sel = "selected" if str(current_val) == val else ""
-            return f'<option value="{val}" {sel}>{label}</option>'
-        return f"""
-        <select name="{name}" style="display:block;margin-top:4px;font-size:13px;padding:5px 8px;">
-          {_opt("", "— Team-Standard übernehmen —")}
-          {_opt("1", "Erlaubt")}
-          {_opt("0", "Gesperrt")}
-        </select>"""
-
-    _perm_vac_ent_val = "" if r["vacation_entitlement_self_edit"] is None else str(int(r["vacation_entitlement_self_edit"]))
-    _perm_vac_co_val = "" if r["vacation_carryover_self_edit"] is None else str(int(r["vacation_carryover_self_edit"]))
-    _perm_bal_start_val = "" if r["balance_start_self_edit"] is None else str(int(r["balance_start_self_edit"]))
+    from app import _get_user_permission
+    _perm_rows_edit = "".join(
+        f'<div style="margin-bottom:10px;">'
+        f'<label style="font-size:12px;color:var(--mu);">{label}</label><br>'
+        f'<select name="{field}">'
+        f'<option value=""{" selected" if r[field] is None else ""}>Team-Standard übernehmen '
+        f'(aktuell: {"erlaubt" if _get_user_permission(user_id, field.replace("_self_edit","")) else "gesperrt"})</option>'
+        f'<option value="1"{" selected" if r[field] == 1 else ""}>Erlaubt</option>'
+        f'<option value="0"{" selected" if r[field] == 0 else ""}>Gesperrt</option>'
+        f'</select></div>'
+        for field, label in _PERM_DEFS
+    )
+    _perm_accordion = f'''
+    <div class="acc" id="acc-perms">
+      <button class="acc-hdr" type="button" onclick="accToggle('acc-perms-body')">
+        <span>🔐 Berechtigungen</span><span class="acc-arr">▼</span>
+      </button>
+      <div class="acc-body" id="acc-perms-body">
+        <div class="acc-inner">
+          <p class="small" style="color:var(--mu);margin-bottom:10px;">
+            Legt fest, was dieser User in seinen eigenen Einstellungen
+            selbst ändern darf. "Team-Standard" zeigt in Klammern den
+            aktuell wirksamen Wert.
+          </p>
+          <form method="post" action="/admin/users/{user_id}/permissions">
+            {_perm_rows_edit}
+            <button class="btn primary btn-sm" type="submit">Speichern</button>
+          </form>
+        </div>
+      </div>
+    </div>
+    '''
 
     def _section(icon, title_key, content):
         return (
@@ -1362,24 +1482,6 @@ def admin_users_edit(user_id: int):
         </label>
       """)}
 
-      {_section("🔐", "admin.section_permissions", f'''
-        <div style="display:flex;gap:16px;flex-wrap:wrap;margin-bottom:8px;">
-          <div>
-            <label style="font-size:12px;color:var(--mu);">Urlaubsanspruch selbst bearbeiten</label>
-            {_perm_select("vacation_entitlement_self_edit", _perm_vac_ent_val)}
-          </div>
-          <div>
-            <label style="font-size:12px;color:var(--mu);">Urlaubsübertrag selbst bearbeiten</label>
-            {_perm_select("vacation_carryover_self_edit", _perm_vac_co_val)}
-          </div>
-          <div>
-            <label style="font-size:12px;color:var(--mu);">Stundensaldo-Start selbst bearbeiten</label>
-            {_perm_select("balance_start_self_edit", _perm_bal_start_val)}
-          </div>
-        </div>
-        <div class="small" style="color:var(--mu);">„Team-Standard übernehmen" richtet sich nach der Team-Einstellung.</div>
-      ''')}
-
       {"" if not (_can_edit_role or is_timemanager(u)) else _section("⚙", "admin.section_admin", f"""
         {role_dropdown}
         {admin_only_field}
@@ -1394,6 +1496,8 @@ def admin_users_edit(user_id: int):
     </form>
 
     <form method='post' action='/admin/users/{user_id}/reset-password' id='pw-reset-form'></form>
+
+    {_perm_accordion}
 
     <!-- Berufsschule -->
     <div class="card" id="vocational">
@@ -1764,21 +1868,12 @@ def admin_users_edit_post(user_id: int):
         rollover_val = "manual"
     is_apprentice_val = 1 if request.form.get("is_apprentice") == "1" else 0
 
-    def _tri(name):
-        v = (request.form.get(name) or "").strip()
-        return int(v) if v in ("0", "1") else None
-    perm_vac_ent = _tri("vacation_entitlement_self_edit")
-    perm_vac_co = _tri("vacation_carryover_self_edit")
-    perm_bal_start = _tri("balance_start_self_edit")
-
     db = connect()
     db.execute(
         "UPDATE users SET overtime_limit_plus=?, overtime_limit_minus=?, "
         "end_date=?, balance_rollover=?, is_apprentice=?, "
-        "vacation_entitlement_self_edit=?, vacation_carryover_self_edit=?, balance_start_self_edit=?, "
         "updated_at=datetime('now') WHERE id=?",
-        (lim_plus, lim_minus, end_date_val, rollover_val, is_apprentice_val,
-         perm_vac_ent, perm_vac_co, perm_bal_start, user_id)
+        (lim_plus, lim_minus, end_date_val, rollover_val, is_apprentice_val, user_id)
     )
     db.commit()
     db.close()
@@ -1817,6 +1912,28 @@ def admin_users_edit_post(user_id: int):
 
     add_flash(t("admin.user_saved"), "success")
     return redirect(f"/admin/users/{user_id}/edit")
+
+
+@admin_bp.post("/admin/users/<int:user_id>/permissions")
+@timemanager_required
+def admin_user_permissions_save(user_id: int):
+    from app import bootstrap, add_flash
+    bootstrap()
+    u = current_user()
+    if is_team_admin(u):
+        from app import _get_visible_user_ids
+        _visible = _get_visible_user_ids(u)
+        if _visible is not None and user_id not in _visible:
+            abort(403)
+    db = connect()
+    for field, _label in _PERM_DEFS:
+        raw = request.form.get(field, "")
+        val = int(raw) if raw in ("0", "1") else None
+        db.execute(f"UPDATE users SET {field}=? WHERE id=?", (val, user_id))
+    db.commit()
+    db.close()
+    add_flash("Berechtigungen gespeichert.", "success")
+    return redirect(url_for("admin.admin_users_edit", user_id=user_id) + "#acc-perms")
 
 
 @admin_bp.get("/admin/users/<int:user_id>/delete-confirm")
