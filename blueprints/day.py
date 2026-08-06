@@ -281,7 +281,7 @@ def day_detail(day: str):
           <div>
             <label style="font-size:11px;color:var(--mu);text-transform:uppercase;font-weight:600;display:block;margin-bottom:4px;">{t('day.time_in')}</label>
             <input class="tin" id="tin_add" name="time_in" type="time"
-                   list="time_suggestions" required
+                   required
                    value="{_prefill_blocks[0]['time_from'] if _prefill_blocks else ''}"
                    style="width:120px;font-size:1.2rem;padding:6px 8px;border-radius:6px;">
           </div>
@@ -289,7 +289,7 @@ def day_detail(day: str):
           <div>
             <label style="font-size:11px;color:var(--mu);text-transform:uppercase;font-weight:600;display:block;margin-bottom:4px;">{t('day.time_out')}</label>
             <input id="tout_add" name="time_out" type="time"
-                   list="time_suggestions" required
+                   required
                    value="{_prefill_blocks[0]['time_to'] if _prefill_blocks else ''}"
                    style="width:120px;font-size:1.2rem;padding:6px 8px;border-radius:6px;">
           </div>
@@ -616,8 +616,8 @@ def day_block_edit(day: str, block_id: int):
 
       <form method="post" action="/day/{day}/block/{block_id}/edit" style="margin-top:10px;" novalidate onsubmit="return validateBlockForm(this)">
         <div style="display:flex;gap:8px;flex-wrap:wrap;">
-          <div><label>Kommen</label><br><input class="tin" name="time_in" type="time" list="time_suggestions" placeholder="HH:MM" value="{b['time_in']}" required></div>
-          <div><label>Gehen</label><br><input class="tout" name="time_out" type="time" list="time_suggestions" placeholder="HH:MM" value="{b['time_out']}" required></div>
+          <div><label>Kommen</label><br><input class="tin" name="time_in" type="time" placeholder="HH:MM" value="{b['time_in']}" required></div>
+          <div><label>Gehen</label><br><input class="tout" name="time_out" type="time" placeholder="HH:MM" value="{b['time_out']}" required></div>
           <div><label>Pause (min)</label><br><input id="brk_day_edit" class="brk" name="break_minutes" type="number" min="0" value="{int(b['break_minutes'] or 0)}" required>
 <div style='margin-top:6px;display:flex;gap:6px;flex-wrap:wrap;'><button class='btn btn-sm' type='button'  onclick="document.getElementById('brk_day_edit').value='30'">30</button><button class='btn btn-sm' type='button'  onclick="document.getElementById('brk_day_edit').value='45'">45</button><button class='btn btn-sm' type='button'  onclick="document.getElementById('brk_day_edit').value='60'">60</button></div></div>
           <div class='small' style='display:flex;gap:6px;align-items:center;margin-top:6px;'><span style='color:#777;'>Schnellwahl:</span><a href="#" class="btn btn-sm" onclick="return setBreak(this,30);">30</a><a href="#" class="btn btn-sm" onclick="return setBreak(this,45);">45</a><a href="#" class="btn btn-sm" onclick="return setBreak(this,60);">60</a><span style='color:#777;'>min</span></div>

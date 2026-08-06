@@ -1015,7 +1015,31 @@ def index():
             *([("Geplant", planned_flextag)] if planned_flextag else []),
         ])
 
-    _kontiering_grid_card = f"""
+    if contouring_enabled:
+        _kontiering_grid_card = f"""
+      <div class="card" style="margin:0;">
+        <div style="color:var(--mu);font-size:11px;font-weight:600;text-transform:uppercase;letter-spacing:.05em;margin-bottom:4px;">{t("dashboard.booking")} {year}</div>
+        {"" if not (contouring_start and contouring_start > today.isoformat()) else f"<div style='color:var(--mu);font-size:12px;margin-bottom:4px;'>ab <b style='color:var(--tx);'>{_fmt_date_de(contouring_start)}</b></div>"}
+        <div style="font-size:2rem;font-weight:700;letter-spacing:-.02em;color:{uc_color};line-height:1.1;">{uncontoured_count} <span style="font-size:1rem;font-weight:400;color:var(--mu);">{t("common.days")}</span></div>
+        <div class="small" style="margin-top:2px;margin-bottom:8px;">{t("dashboard.booking_until")}: <b style="color:var(--tx);">{max_contoured_str}</b></div>
+        <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;">
+          <div class="dt-wrap" style="flex:1;min-width:90px;max-width:140px;">
+            <input type="text" id="kontier-dt-text" class="dt-text"
+                   value="{yesterday_de}" placeholder="TT.MM.JJJJ" maxlength="10"
+                   style="font-size:12px;"
+                   oninput="kontierDtText(this)">
+            <input type="date" id="kontier-dt-pick" class="dt-pick"
+                   value="{yesterday_iso}" min="{first_entry_iso}" max="{yesterday_iso}"
+                   onchange="kontierDtPick(this)">
+          </div>
+          <button id="kontier-btn" class="btn btn-sm" onclick="doKontieren()"
+                  {"" if kontier_has_range else "disabled"}>{t("btn.booking")}</button>
+        </div>
+        <div id="kontier-toast" style="display:none;margin-top:8px;padding:6px 10px;
+             background:var(--ok);color:#fff;border-radius:6px;font-size:12px;font-weight:600;"></div>
+      </div>"""
+    else:
+        _kontiering_grid_card = f"""
       <div class="card" style="margin:0;">
         <div style="color:var(--mu);font-size:11px;font-weight:600;text-transform:uppercase;letter-spacing:.05em;margin-bottom:4px;">Wochenstunden</div>
         <div style="font-size:2rem;font-weight:700;letter-spacing:-.02em;color:var(--tx);line-height:1.1;">{_weekly_target_str}</div>
