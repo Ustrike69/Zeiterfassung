@@ -435,10 +435,14 @@ def login_required(view):
             return redirect(url_for("auth_routes.login"))
         ep = request.endpoint
         need_pw_change = u.get("must_change_password") or not u.get("password_compliant")
-        if need_pw_change and ep not in ("auth_routes.change_password", "auth_routes.change_password_post"):
+        _onb_eps = ("core.onboarding", "core.onboarding_post")
+        if not u.get("onboarding_done"):
+            # Erstanmeldung: der Onboarding-Wizard übernimmt auch den
+            # Passwortwechsel (Schritt 1) — nicht auf /change-password umleiten.
+            if ep not in _onb_eps:
+                return redirect(url_for("core.onboarding"))
+        elif need_pw_change and ep not in ("auth_routes.change_password", "auth_routes.change_password_post"):
             return redirect(url_for("auth_routes.change_password"))
-        if not need_pw_change and not u.get("onboarding_done") and ep not in ("core.onboarding", "core.onboarding_post"):
-            return redirect(url_for("core.onboarding"))
         return view(*args, **kwargs)
     return wrapped
 

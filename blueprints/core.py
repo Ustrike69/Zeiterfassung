@@ -184,6 +184,10 @@ def onboarding():
         step = 0 if _is_ob_sysadm else 1
     step = max(0 if _is_ob_sysadm else 1, min(6, step))
 
+    # Solange der Passwortwechsel aussteht, ist Schritt 1 Pflicht
+    if (u.get("must_change_password") or not u.get("password_compliant")) and step > 1:
+        return redirect("/onboarding?step=1")
+
     _ob_skipped = _onboarding_skipped_steps(u)
     if step in _ob_skipped:
         _nxt = step
@@ -486,6 +490,9 @@ def onboarding_post():
         step = int(request.args.get("step") or 1)
     except (ValueError, TypeError):
         step = 1
+
+    if (u.get("must_change_password") or not u.get("password_compliant")) and step > 1:
+        return redirect("/onboarding?step=1")
 
     _ob_skipped_p = _onboarding_skipped_steps(u)
     if step in _ob_skipped_p:
