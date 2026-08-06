@@ -38,7 +38,7 @@ from blueprints.my_schedule import my_schedule_bp
 from blueprints.ai_assistant import ai_assistant_bp
 
 
-APP_VERSION = "v3.0.25.dev7"
+APP_VERSION = "v3.0.25.dev8"
 
 IS_DEV = os.environ.get("ZEITERFASSUNG_DEV_MODE") == "1"
 if IS_DEV:
@@ -6606,6 +6606,21 @@ def _render_admin_teams_inline(teams, all_users, team_members, team_leads=None, 
                     <label style="font-size:12px;color:var(--mu);">Standard-Erfassungsbeginn für neue Mitarbeiter</label><br>
                     {_date_input("default_tracking_start_date", tm["default_tracking_start_date"] or "")}
                   </div>
+                  <div style="margin-bottom:8px;">
+                    <label><input type="checkbox" name="vacation_entitlement_self_edit_enabled" value="1"
+                           {"checked" if tm["vacation_entitlement_self_edit_enabled"] else ""}>
+                           Mitarbeiter dürfen eigenen Urlaubsanspruch bearbeiten</label>
+                  </div>
+                  <div style="margin-bottom:8px;">
+                    <label><input type="checkbox" name="vacation_carryover_self_edit_enabled" value="1"
+                           {"checked" if tm["vacation_carryover_self_edit_enabled"] else ""}>
+                           Mitarbeiter dürfen eigenen Urlaubsübertrag bearbeiten</label>
+                  </div>
+                  <div style="margin-bottom:8px;">
+                    <label><input type="checkbox" name="balance_start_self_edit_enabled" value="1"
+                           {"checked" if tm["balance_start_self_edit_enabled"] else ""}>
+                           Mitarbeiter dürfen eigenen Stundensaldo-Start bearbeiten</label>
+                  </div>
                   <button class="btn btn-sm primary" type="submit">{t('btn.save')}</button>
                 </form>
               </details>
@@ -7716,6 +7731,40 @@ def _get_user_enabled_absence_type_ids(user_id: int) -> list[int]:
             "SELECT id FROM absence_types WHERE active=1 AND name != 'Verdi' ORDER BY id"
         ).fetchall()
         return [r["id"] for r in rows]
+    finally:
+        db.close()
+
+
+def _get_user_permission(user_id: int, perm_name: str) -> bool:
+    """Prüft eine der drei neuen Selbstbearbeitungs-Berechtigungen.
+    Individuelle User-Einstellung hat Vorrang vor Team-Standard.
+    Ohne jede Einstellung: False (nur team_admin+ darf ändern)."""
+    _user_col_map = {
+        "vacation_entitlement": "vacation_entitlement_self_edit",
+        "vacation_carryover": "vacation_carryover_self_edit",
+        "balance_start": "balance_start_self_edit",
+    }
+    _team_col_map = {
+        "vacation_entitlement": "vacation_entitlement_self_edit_enabled",
+        "vacation_carryover": "vacation_carryover_self_edit_enabled",
+        "balance_start": "balance_start_self_edit_enabled",
+    }
+    if perm_name not in _user_col_map:
+        return False
+    db = connect()
+    try:
+        u_col = _user_col_map[perm_name]
+        row = db.execute(f"SELECT {u_col} FROM users WHERE id=?", (user_id,)).fetchone()
+        if row and row[u_col] is not None:
+            return bool(int(row[u_col]))
+        t_col = _team_col_map[perm_name]
+        rows = db.execute(f"""
+            SELECT t.{t_col} as val FROM teams t
+            JOIN user_teams ut ON ut.team_id=t.id WHERE ut.user_id=?
+        """, (user_id,)).fetchall()
+        if not rows:
+            return False
+        return any(bool(r["val"]) for r in rows)
     finally:
         db.close()
 

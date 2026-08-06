@@ -980,7 +980,7 @@ def admin_users_edit(user_id: int):
     bootstrap()
     u = current_user()
     db = connect()
-    r = db.execute("SELECT id, username, is_admin, is_active, tracking_start_date, admin_role, holiday_region, admin_only, enabled_absence_types, is_approver, approval_required_types, approver_id, team_restriction, end_date, balance_rollover, is_apprentice FROM users WHERE id=?", (user_id,)).fetchone()
+    r = db.execute("SELECT id, username, is_admin, is_active, tracking_start_date, admin_role, holiday_region, admin_only, enabled_absence_types, is_approver, approval_required_types, approver_id, team_restriction, end_date, balance_rollover, is_apprentice, vacation_entitlement_self_edit, vacation_carryover_self_edit, balance_start_self_edit FROM users WHERE id=?", (user_id,)).fetchone()
     _all_approvers = db.execute("SELECT id, username, display_name FROM users WHERE is_approver=1 AND is_active=1 ORDER BY username").fetchall()
     _all_teams_edit = db.execute("SELECT id, name FROM teams ORDER BY name").fetchall()
     _entitlements = db.execute("SELECT * FROM user_vacation_entitlement WHERE user_id=? ORDER BY valid_from DESC", (user_id,)).fetchall()
@@ -1254,6 +1254,21 @@ def admin_users_edit(user_id: int):
           {_ro('forfeit', t('admin.rollover_forfeit'))}
         </select>"""
 
+    def _perm_select(name, current_val):
+        def _opt(val, label):
+            sel = "selected" if str(current_val) == val else ""
+            return f'<option value="{val}" {sel}>{label}</option>'
+        return f"""
+        <select name="{name}" style="display:block;margin-top:4px;font-size:13px;padding:5px 8px;">
+          {_opt("", "— Team-Standard übernehmen —")}
+          {_opt("1", "Erlaubt")}
+          {_opt("0", "Gesperrt")}
+        </select>"""
+
+    _perm_vac_ent_val = "" if r["vacation_entitlement_self_edit"] is None else str(int(r["vacation_entitlement_self_edit"]))
+    _perm_vac_co_val = "" if r["vacation_carryover_self_edit"] is None else str(int(r["vacation_carryover_self_edit"]))
+    _perm_bal_start_val = "" if r["balance_start_self_edit"] is None else str(int(r["balance_start_self_edit"]))
+
     def _section(icon, title_key, content):
         return (
             f'<div style="border:1px solid var(--bd);border-radius:8px;margin-bottom:16px;overflow:hidden;">'
@@ -1346,6 +1361,24 @@ def admin_users_edit(user_id: int):
           🎓 Auszubildende/r (Berufsschule sichtbar)
         </label>
       """)}
+
+      {_section("🔐", "admin.section_permissions", f'''
+        <div style="display:flex;gap:16px;flex-wrap:wrap;margin-bottom:8px;">
+          <div>
+            <label style="font-size:12px;color:var(--mu);">Urlaubsanspruch selbst bearbeiten</label>
+            {_perm_select("vacation_entitlement_self_edit", _perm_vac_ent_val)}
+          </div>
+          <div>
+            <label style="font-size:12px;color:var(--mu);">Urlaubsübertrag selbst bearbeiten</label>
+            {_perm_select("vacation_carryover_self_edit", _perm_vac_co_val)}
+          </div>
+          <div>
+            <label style="font-size:12px;color:var(--mu);">Stundensaldo-Start selbst bearbeiten</label>
+            {_perm_select("balance_start_self_edit", _perm_bal_start_val)}
+          </div>
+        </div>
+        <div class="small" style="color:var(--mu);">„Team-Standard übernehmen" richtet sich nach der Team-Einstellung.</div>
+      ''')}
 
       {"" if not (_can_edit_role or is_timemanager(u)) else _section("⚙", "admin.section_admin", f"""
         {role_dropdown}
@@ -1730,11 +1763,22 @@ def admin_users_edit_post(user_id: int):
     if rollover_val not in ("manual", "keep", "forfeit"):
         rollover_val = "manual"
     is_apprentice_val = 1 if request.form.get("is_apprentice") == "1" else 0
+
+    def _tri(name):
+        v = (request.form.get(name) or "").strip()
+        return int(v) if v in ("0", "1") else None
+    perm_vac_ent = _tri("vacation_entitlement_self_edit")
+    perm_vac_co = _tri("vacation_carryover_self_edit")
+    perm_bal_start = _tri("balance_start_self_edit")
+
     db = connect()
     db.execute(
         "UPDATE users SET overtime_limit_plus=?, overtime_limit_minus=?, "
-        "end_date=?, balance_rollover=?, is_apprentice=?, updated_at=datetime('now') WHERE id=?",
-        (lim_plus, lim_minus, end_date_val, rollover_val, is_apprentice_val, user_id)
+        "end_date=?, balance_rollover=?, is_apprentice=?, "
+        "vacation_entitlement_self_edit=?, vacation_carryover_self_edit=?, balance_start_self_edit=?, "
+        "updated_at=datetime('now') WHERE id=?",
+        (lim_plus, lim_minus, end_date_val, rollover_val, is_apprentice_val,
+         perm_vac_ent, perm_vac_co, perm_bal_start, user_id)
     )
     db.commit()
     db.close()
@@ -6753,15 +6797,22 @@ def admin_teams():
             allowed_schedule_modes = "daily" if fixed_schedule_only else None
             schedule_self_edit_enabled = 1 if request.form.get("schedule_self_edit_enabled") == "1" else 0
             default_tracking_start_date = _parse_date_input(request.form.get("default_tracking_start_date") or "")
+            vacation_entitlement_self_edit_enabled = 1 if request.form.get("vacation_entitlement_self_edit_enabled") == "1" else 0
+            vacation_carryover_self_edit_enabled = 1 if request.form.get("vacation_carryover_self_edit_enabled") == "1" else 0
+            balance_start_self_edit_enabled = 1 if request.form.get("balance_start_self_edit_enabled") == "1" else 0
             db.execute(
                 """UPDATE teams SET flextag_label=?, time_tracking_mode=?,
                        business_trips_enabled=?, kontierung_enabled=?,
                        default_language=?, allowed_schedule_modes=?,
-                       schedule_self_edit_enabled=?, default_tracking_start_date=?
+                       schedule_self_edit_enabled=?, default_tracking_start_date=?,
+                       vacation_entitlement_self_edit_enabled=?, vacation_carryover_self_edit_enabled=?,
+                       balance_start_self_edit_enabled=?
                    WHERE id=?""",
                 (flextag_label, time_tracking_mode, business_trips_enabled,
                  kontierung_enabled, default_language, allowed_schedule_modes,
-                 schedule_self_edit_enabled, default_tracking_start_date, tid)
+                 schedule_self_edit_enabled, default_tracking_start_date,
+                 vacation_entitlement_self_edit_enabled, vacation_carryover_self_edit_enabled,
+                 balance_start_self_edit_enabled, tid)
             )
             db.commit()
             add_flash("Team-Einstellungen gespeichert.", "success")
@@ -7219,15 +7270,22 @@ def admin_team_settings_wizard():
         allowed_schedule_modes = "daily" if fixed_schedule_only else None
         schedule_self_edit_enabled = 1 if request.form.get("schedule_self_edit_enabled") == "1" else 0
         default_tracking_start_date = _parse_date_input(request.form.get("default_tracking_start_date") or "")
+        vacation_entitlement_self_edit_enabled = 1 if request.form.get("vacation_entitlement_self_edit_enabled") == "1" else 0
+        vacation_carryover_self_edit_enabled = 1 if request.form.get("vacation_carryover_self_edit_enabled") == "1" else 0
+        balance_start_self_edit_enabled = 1 if request.form.get("balance_start_self_edit_enabled") == "1" else 0
         db.execute("""
             UPDATE teams SET flextag_label=?, time_tracking_mode=?,
                    business_trips_enabled=?, kontierung_enabled=?,
                    default_language=?, allowed_schedule_modes=?,
-                   schedule_self_edit_enabled=?, default_tracking_start_date=?
+                   schedule_self_edit_enabled=?, default_tracking_start_date=?,
+                   vacation_entitlement_self_edit_enabled=?, vacation_carryover_self_edit_enabled=?,
+                   balance_start_self_edit_enabled=?
             WHERE id=?
         """, (flextag_label, time_tracking_mode, business_trips_enabled,
               kontierung_enabled, default_language, allowed_schedule_modes,
-              schedule_self_edit_enabled, default_tracking_start_date, team_id))
+              schedule_self_edit_enabled, default_tracking_start_date,
+              vacation_entitlement_self_edit_enabled, vacation_carryover_self_edit_enabled,
+              balance_start_self_edit_enabled, team_id))
         db.commit()
         db.close()
         add_flash("Team-Einstellungen gespeichert.", "success")
@@ -7288,6 +7346,21 @@ def admin_team_settings_wizard():
         <div style="margin-bottom:16px;">
           <label style="font-size:12px;color:var(--mu);">Standard-Erfassungsbeginn für neue Mitarbeiter</label><br>
           {_date_input("default_tracking_start_date", team["default_tracking_start_date"] or "")}
+        </div>
+        <div style="margin-bottom:8px;">
+          <label><input type="checkbox" name="vacation_entitlement_self_edit_enabled" value="1"
+                 {"checked" if team["vacation_entitlement_self_edit_enabled"] else ""}>
+                 Mitarbeiter dürfen eigenen Urlaubsanspruch bearbeiten</label>
+        </div>
+        <div style="margin-bottom:8px;">
+          <label><input type="checkbox" name="vacation_carryover_self_edit_enabled" value="1"
+                 {"checked" if team["vacation_carryover_self_edit_enabled"] else ""}>
+                 Mitarbeiter dürfen eigenen Urlaubsübertrag bearbeiten</label>
+        </div>
+        <div style="margin-bottom:16px;">
+          <label><input type="checkbox" name="balance_start_self_edit_enabled" value="1"
+                 {"checked" if team["balance_start_self_edit_enabled"] else ""}>
+                 Mitarbeiter dürfen eigenen Stundensaldo-Start bearbeiten</label>
         </div>
         <button class="btn primary" type="submit">Speichern</button>
         <a class="btn" href="/admin#acc-teams">Abbrechen</a>

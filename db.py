@@ -610,6 +610,16 @@ def init_db():
         if not _col_exists(db, "users", col):
             db.execute(f"ALTER TABLE users ADD COLUMN {col} {defn}")
 
+    # v3.0.25.dev7 – Pro-User-Override fuer Selbstbearbeitungs-Berechtigungen
+    # (NULL = Team-Standard uebernehmen)
+    for col, defn in [
+        ("vacation_entitlement_self_edit", "INTEGER DEFAULT NULL"),
+        ("vacation_carryover_self_edit", "INTEGER DEFAULT NULL"),
+        ("balance_start_self_edit", "INTEGER DEFAULT NULL"),
+    ]:
+        if not _col_exists(db, "users", col):
+            db.execute(f"ALTER TABLE users ADD COLUMN {col} {defn}")
+
     # v3.0.0.dev2 – Staffing
     db.execute("""CREATE TABLE IF NOT EXISTS staffing_plans (
         id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -804,6 +814,7 @@ def init_db():
     # v3.0.22.dev1 – Team-Standardsprache
     # v3.0.25.dev2 – Zeitschema-Selbstbearbeitung team-weit steuerbar
     # v3.0.25.dev6 – Team-Standard-Erfassungsbeginn
+    # v3.0.25.dev7 – Berechtigungen Urlaubsanspruch/-uebertrag/Stundensaldo-Start
     for col, defn in [
         ("flextag_label", "TEXT DEFAULT NULL"),
         ("time_tracking_mode", "TEXT DEFAULT 'daily'"),
@@ -812,6 +823,9 @@ def init_db():
         ("default_language", "TEXT DEFAULT NULL"),
         ("schedule_self_edit_enabled", "INTEGER DEFAULT 1"),
         ("default_tracking_start_date", "TEXT DEFAULT NULL"),
+        ("vacation_entitlement_self_edit_enabled", "INTEGER DEFAULT 0"),
+        ("vacation_carryover_self_edit_enabled", "INTEGER DEFAULT 0"),
+        ("balance_start_self_edit_enabled", "INTEGER DEFAULT 0"),
     ]:
         if not _col_exists(db, "teams", col):
             db.execute(f"ALTER TABLE teams ADD COLUMN {col} {defn}")

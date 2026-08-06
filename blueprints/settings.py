@@ -28,7 +28,7 @@ def settings_view():
                       _get_start_balance_minutes, _available_languages, _fmt_minutes_signed,
                       _get_user_allowed_schedule_modes,
                       _school_year_options, _dates_to_school_year_label,
-                      _get_user_team_settings)
+                      _get_user_team_settings, _get_user_permission)
     bootstrap()
     u = current_user()
     sched = _get_user_schedule_current(u["id"])
@@ -52,6 +52,8 @@ def settings_view():
     vac_deadline_passed = vc["deadline_passed"]
     vac_carryover_exception = vc.get("carryover_exception", False)
     vac_effective_carryover = vc.get("effective_carryover", 0.0)
+    _can_edit_vac_entitlement = _get_user_permission(u["id"], "vacation_entitlement")
+    _can_edit_vac_carryover = _get_user_permission(u["id"], "vacation_carryover")
 
     # Build schedule list with validity dates
     sched_rows = ""
@@ -485,6 +487,25 @@ def settings_view():
     _cur_year = datetime.date.today().year
     _sb_minutes = _get_start_balance_minutes(u["id"])
     _sb_txt = _fmt_minutes_signed(_sb_minutes)
+    _can_edit_balance_start = _get_user_permission(u["id"], "balance_start")
+    if _can_edit_balance_start:
+        _balance_start_section = f'''
+        <form method="post" action="/balance/start" style="display:flex;gap:10px;align-items:flex-end;flex-wrap:wrap;">
+          <div>
+            <label style="font-size:12px;color:var(--mu);">Jahresstart-Saldo {_cur_year}</label><br>
+            <input name="start_balance" placeholder="+00:00 / -01:30" value="{_sb_txt}" style="min-width:160px;" required>
+            <div class="small" style="color:var(--mu);margin-top:3px;">Format: +HH:MM oder -HH:MM</div>
+          </div>
+          <input type="hidden" name="back" value="/settings">
+          <div><button class="btn" type="submit">{t('btn.save')}</button></div>
+        </form>
+        '''
+    else:
+        _balance_start_section = f'''
+        <div class="small" style="color:var(--mu);">Jahresstart-Saldo {_cur_year}</div>
+        <div style="font-size:14px;font-weight:600;margin-top:2px;">{_sb_txt}</div>
+        <div class="small" style="color:var(--mu);margin-top:2px;">Änderung nur durch Admin.</div>
+        '''
     try:
         _ro_db = connect()
         _ro_row = _ro_db.execute("SELECT balance_rollover FROM users WHERE id=?", (u["id"],)).fetchone()
@@ -708,18 +729,21 @@ function wizValidate(e){{
             {t('settings.vac_workdays_note')}
             {"Übertrag-Frist: " + vac_deadline + " <b style='color:#d97706;'>(Ausnahme gilt – kein Verfall)</b>." if vac_carryover_exception else ("<b style='color:var(--danger);'>Übertrag verfällt am " + vac_deadline + " (Urlaubsbeginn muss ≤ " + vac_deadline + " liegen).</b>" if not vac_deadline_passed and vac_carryover > 0 else ("Übertrag verfallen am " + vac_deadline + "." if vac_deadline_passed and vac_carryover_forfeited > 0 else "Übertrag-Frist: " + vac_deadline + "."))}
           </p>
-          <form method="post" action="/settings/vacation/save" style="display:flex;gap:12px;flex-wrap:wrap;align-items:end;margin-bottom:14px;">
+          {f'''<form method="post" action="/settings/vacation/save" style="display:flex;gap:12px;flex-wrap:wrap;align-items:end;margin-bottom:14px;">
             <input type="hidden" name="year" value="{vac_year}">
             <div>
               <label>{t('settings.vac_entitlement_lbl')}</label><br>
-              <input name="entitlement_days" type="number" step="0.5" min="0" value="{vac_entitlement}" required style="width:120px;">
+              {f'<input name="entitlement_days" type="number" step="0.5" min="0" value="{vac_entitlement}" required style="width:120px;">' if _can_edit_vac_entitlement else f'<input type="hidden" name="entitlement_days" value="{vac_entitlement}"><div style="font-weight:600;padding:6px 0;">{vac_entitlement}</div>'}
             </div>
             <div>
               <label>{t('settings.vac_carryover_lbl')}</label><br>
-              <input name="carryover_days" type="number" step="0.5" min="0" value="{vac_carryover}" required style="width:120px;">
+              {f'<input name="carryover_days" type="number" step="0.5" min="0" value="{vac_carryover}" required style="width:120px;">' if _can_edit_vac_carryover else f'<input type="hidden" name="carryover_days" value="{vac_carryover}"><div style="font-weight:600;padding:6px 0;">{vac_carryover}</div>'}
             </div>
             <div><button class="btn" type="submit">{t('btn.save')}</button></div>
-          </form>
+          </form>''' if (_can_edit_vac_entitlement or _can_edit_vac_carryover) else f'''<div style="display:flex;gap:12px;flex-wrap:wrap;margin-bottom:14px;">
+            <div><div class="small">{t('settings.vac_entitlement_lbl')}</div><div style="font-weight:600;">{vac_entitlement}</div></div>
+            <div><div class="small">{t('settings.vac_carryover_lbl')}</div><div style="font-weight:600;">{vac_carryover}</div></div>
+          </div><div class="small" style="color:var(--mu);margin-bottom:14px;">Änderung nur durch Admin.</div>'''}
           <div style="display:flex;gap:18px;flex-wrap:wrap;">
             <div><div class="small">{t('settings.vac_used')}</div><div style="font-size:22px;font-weight:700;">{vac_used_total:.1f}</div></div>
             <div><div class="small">{t('settings.vac_remaining_total')}</div><div style="font-size:22px;font-weight:700;">{vac_remaining_total:.1f}</div></div>
@@ -772,15 +796,7 @@ function wizValidate(e){{
       </button>
       <div class="acc-body" id="acc-gleit">
         <div class="acc-inner">
-          <form method="post" action="/balance/start" style="display:flex;gap:10px;align-items:flex-end;flex-wrap:wrap;">
-            <div>
-              <label style="font-size:12px;color:var(--mu);">Jahresstart-Saldo {_cur_year}</label><br>
-              <input name="start_balance" placeholder="+00:00 / -01:30" value="{_sb_txt}" style="min-width:160px;" required>
-              <div class="small" style="color:var(--mu);margin-top:3px;">Format: +HH:MM oder -HH:MM</div>
-            </div>
-            <input type="hidden" name="back" value="/settings">
-            <div><button class="btn" type="submit">{t('btn.save')}</button></div>
-          </form>
+          {_balance_start_section}
           <div class="acc-sub">
             <div class="small" style="color:var(--mu);">{t('admin.balance_rollover')}</div>
             <div style="font-size:14px;font-weight:600;margin-top:2px;">{_rollover_lbl}</div>
@@ -1566,10 +1582,13 @@ def settings_vacation():
     import datetime
     from flask import render_template_string
     import html as _html
-    from app import bootstrap, layout, flash_html, APP_VERSION, _vacation_calc, _fmt_date_de
+    from app import bootstrap, layout, flash_html, APP_VERSION, _vacation_calc, _fmt_date_de, _get_user_permission
     bootstrap()
     u = current_user()
     year = int(request.args.get("y") or datetime.date.today().year)
+
+    _can_edit_entitlement = _get_user_permission(u["id"], "vacation_entitlement")
+    _can_edit_carryover = _get_user_permission(u["id"], "vacation_carryover")
 
     vc = _vacation_calc(u["id"], year)
     entitlement = vc["entitlement"]
@@ -1618,20 +1637,23 @@ def settings_vacation():
       {exception_banner}
       <p class="small">{deadline_notice}</p>
 
-      <form method="post" action="/settings/vacation/save" style="display:flex;gap:12px;flex-wrap:wrap;align-items:end;">
+      {f'''<form method="post" action="/settings/vacation/save" style="display:flex;gap:12px;flex-wrap:wrap;align-items:end;">
         <input type="hidden" name="year" value="{year}">
         <div>
           <label>Urlaubsanspruch (Tage)</label><br>
-          <input name="entitlement_days" type="number" step="0.5" min="0" value="{entitlement}" required>
+          {f'<input name="entitlement_days" type="number" step="0.5" min="0" value="{entitlement}" required>' if _can_edit_entitlement else f'<input type="hidden" name="entitlement_days" value="{entitlement}"><div style="font-weight:600;padding:6px 0;">{entitlement}</div>'}
         </div>
         <div>
           <label>Übertrag Vorjahr (Tage)</label><br>
-          <input name="carryover_days" type="number" step="0.5" min="0" value="{carryover}" required>
+          {f'<input name="carryover_days" type="number" step="0.5" min="0" value="{carryover}" required>' if _can_edit_carryover else f'<input type="hidden" name="carryover_days" value="{carryover}"><div style="font-weight:600;padding:6px 0;">{carryover}</div>'}
         </div>
         <div>
           <button class="btn" type="submit">Speichern</button>
         </div>
-      </form>
+      </form>''' if (_can_edit_entitlement or _can_edit_carryover) else f'''<div style="display:flex;gap:12px;flex-wrap:wrap;">
+        <div><div class="small">Urlaubsanspruch (Tage)</div><div style="font-weight:600;">{entitlement}</div></div>
+        <div><div class="small">Übertrag Vorjahr (Tage)</div><div style="font-weight:600;">{carryover}</div></div>
+      </div><div class="small" style="color:var(--mu);margin-top:4px;">Änderung nur durch Admin.</div>'''}
 
       <hr>
 
@@ -1659,13 +1681,20 @@ def settings_vacation():
 @login_required
 def settings_vacation_save():
     import datetime
-    from app import bootstrap, add_flash, _set_vacation_year
+    from app import bootstrap, add_flash, _set_vacation_year, _vacation_calc, _get_user_permission
     bootstrap()
     u = current_user()
     year = int(request.form.get("year") or datetime.date.today().year)
+
+    can_entitlement = _get_user_permission(u["id"], "vacation_entitlement")
+    can_carryover = _get_user_permission(u["id"], "vacation_carryover")
+    if not can_entitlement and not can_carryover:
+        return ("Forbidden", 403)
+
+    vc = _vacation_calc(u["id"], year)
     try:
-        entitlement = float(request.form.get("entitlement_days") or 0)
-        carryover = float(request.form.get("carryover_days") or 0)
+        entitlement = float(request.form.get("entitlement_days") or 0) if can_entitlement else float(vc["entitlement"])
+        carryover = float(request.form.get("carryover_days") or 0) if can_carryover else float(vc["carryover"])
         if entitlement < 0 or carryover < 0:
             raise ValueError()
     except Exception:

@@ -659,7 +659,7 @@ def balance_set_expected_override():
 @balance_bp.post("/balance/start")
 @login_required
 def balance_set_start():
-    from app import bootstrap, add_flash, _set_start_balance_minutes, _parse_signed_hhmm_to_minutes
+    from app import bootstrap, add_flash, _set_start_balance_minutes, _parse_signed_hhmm_to_minutes, _get_user_permission
     bootstrap()
     u = current_user()
 
@@ -668,6 +668,10 @@ def balance_set_start():
     y = (request.form.get("y") or "").strip()
     m = (request.form.get("m") or "").strip()
     back = back_param if back_param else (f"/balance?y={y}&m={m}" if y and m else "/balance")
+
+    if not _get_user_permission(u["id"], "balance_start"):
+        add_flash(t("settings.schedule_readonly"), "warning")
+        return redirect(back)
 
     try:
         mins = _parse_signed_hhmm_to_minutes(start_balance_raw)
