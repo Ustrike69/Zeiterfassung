@@ -3314,6 +3314,57 @@ document.addEventListener('DOMContentLoaded',function(){{
       </div>
     </div>"""
 
+    # Sonderöffnungszeiten (team_admin und höher; Teams bereits rollengefiltert)
+    _html_special_hours_accordion = ""
+    if teams:
+        from app import _fmt_date_de as _fmt_d_sh
+        _sh_db = connect()
+        _team_ids_sh = [tm["id"] for tm in teams]
+        _ph_sh = ",".join("?" * len(_team_ids_sh))
+        _sh_rows = _sh_db.execute(
+            f"SELECT s.*, t.name as team_name FROM special_opening_hours s "
+            f"JOIN teams t ON t.id=s.team_id "
+            f"WHERE s.team_id IN ({_ph_sh}) AND s.day >= ? ORDER BY s.day",
+            (*_team_ids_sh, today_iso)
+        ).fetchall()
+        _sh_db.close()
+        _sh_trs = "".join(
+            f'<tr><td>{_html.escape(s["team_name"])}</td>'
+            f'<td>{_fmt_d_sh(s["day"])}</td><td>{s["time_from"]}–{s["time_to"]}</td>'
+            f'<td>{"Soll angepasst" if s["hours_mode"] == "adjust" else "Soll bleibt (Gleitzeit)"}</td>'
+            f'<td>{s["min_staff"] if s["min_staff"] is not None else "–"} / {s["min_leads"] if s["min_leads"] is not None else "–"}</td>'
+            f'<td class="small">{_html.escape(s["note"] or "")}</td>'
+            f'<td><form method="post" action="/admin/teams/special-hours/{s["id"]}/delete" style="display:inline;" '
+            f'onsubmit="return confirm(\'Sonderöffnungszeit wirklich löschen?\');">'
+            f'<button class="btn danger btn-sm" type="submit" style="padding:2px 8px;">×</button></form></td></tr>'
+            for s in _sh_rows
+        ) or '<tr><td colspan="7" class="small" style="color:var(--mu);">Keine kommenden Sonderöffnungszeiten.</td></tr>'
+        _sh_add_btns = "".join(
+            f'<a class="btn btn-sm primary" href="/admin/teams/special-hours?team_id={tm["id"]}" '
+            f'style="margin-right:6px;">+ {_html.escape(tm["name"])}</a>'
+            for tm in teams
+        )
+        _html_special_hours_accordion = f"""
+    <div class="acc" data-tab="planning" id="acc-special-hours">
+      <button class="acc-hdr" type="button" onclick="accToggle('acc-special-hours-body')">
+        <span>🕒 Sonderöffnungszeiten</span><span class="acc-arr">▼</span>
+      </button>
+      <div class="acc-body" id="acc-special-hours-body">
+        <div class="acc-inner">
+          <p class="small" style="color:var(--mu);">
+            Abweichende Öffnungs-/Anwesenheitszeiten für einzelne Tage (Ausnahmen).
+            Betroffene Mitglieder werden benachrichtigt; je nach Modus wird das
+            Tages-Soll angepasst oder die Differenz läuft über das Gleitzeitkonto.
+          </p>
+          <table style="width:100%;border-collapse:collapse;font-size:13px;margin-bottom:12px;">
+            <thead><tr><th>Team</th><th>Datum</th><th>Fenster</th><th>Stunden</th><th>Min. MA/Leiter</th><th>Notiz</th><th></th></tr></thead>
+            <tbody>{_sh_trs}</tbody>
+          </table>
+          <div>{_sh_add_btns}</div>
+        </div>
+      </div>
+    </div>"""
+
     _user_backup_section = ""
     if _is_sysadm:
         _user_backup_section = f"""
@@ -3522,6 +3573,9 @@ function filterVacTable(query){{
 
     <!-- Section: Staffing -->
     {_html_staffing_accordion}
+
+    <!-- Section: Sonderöffnungszeiten -->
+    {_html_special_hours_accordion}
 
     <!-- Section 5: Maileinstellungen -->
     <div class="acc" id="acc-mail" data-tab="system">
@@ -7444,7 +7498,7 @@ def _team_settings_wizard_allowed(u: dict, team_id: int) -> bool:
 
 
 def _ts_wizard_indicator(step: int, team_id: int) -> str:
-    labels = ["Einstellungen", "Mitglieder", "Plan", "Genehmigungen", "Sonderzeiten"]
+    labels = ["Einstellungen", "Mitglieder", "Plan", "Genehmigungen"]
     dots = ""
     for i, lbl in enumerate(labels, start=1):
         active = "background:var(--ac);color:#fff;" if i == step else (
@@ -7476,7 +7530,7 @@ def admin_team_settings_wizard():
         step = int(request.args.get("step", "1"))
     except ValueError:
         step = 1
-    step = max(1, min(5, step))
+    step = max(1, min(4, step))
     db = connect()
 
     # team_admin: eigenes Team automatisch vorauswählen falls nicht angegeben
@@ -7534,6 +7588,40 @@ def admin_team_settings_wizard():
         add_flash("Mitglied aktualisiert.", "success")
         return redirect(f"{_wiz_base}&step=2")
 
+    if request.method == "POST" and step == 2 and request.form.get("action") == "toggle_lead":
+        _mid = request.form.get("member_id", type=int)
+        if _mid not in _member_ids:
+            db.close()
+            abort(403)
+        _lead_val = 1 if request.form.get("is_lead") == "1" else 0
+        db.execute("UPDATE user_teams SET is_lead=? WHERE user_id=? AND team_id=?",
+                   (_lead_val, _mid, team_id))
+        db.commit()
+        db.close()
+        add_flash("Leiter-Status aktualisiert.", "success")
+        return redirect(f"{_wiz_base}&step=2")
+
+    if request.method == "POST" and step == 3 and request.form.get("action") == "delete_plan":
+        _dp_pid = request.form.get("plan_id", type=int) or 0
+        _pr = db.execute("SELECT team_id FROM staffing_plans WHERE id=?", (_dp_pid,)).fetchone()
+        if not _pr or _pr["team_id"] != team_id:
+            db.close()
+            abort(403)
+        db.execute("DELETE FROM staffing_assignments WHERE slot_id IN "
+                   "(SELECT id FROM staffing_slots WHERE plan_id=?)", (_dp_pid,))
+        db.execute("DELETE FROM staffing_overrides WHERE plan_id=?", (_dp_pid,))
+        db.execute("DELETE FROM staffing_slots WHERE plan_id=?", (_dp_pid,))
+        try:
+            db.execute("UPDATE user_schedules SET sync_to_staffing=0, sync_plan_id=NULL "
+                       "WHERE sync_plan_id=?", (_dp_pid,))
+        except Exception:
+            pass
+        db.execute("DELETE FROM staffing_plans WHERE id=?", (_dp_pid,))
+        db.commit()
+        db.close()
+        add_flash("Besetzungsplan gelöscht.", "success")
+        return redirect(f"{_wiz_base}&step=3")
+
     if request.method == "POST" and step == 3 and request.form.get("action") == "create_plan":
         _pname = (request.form.get("name") or "").strip() or f"{team['name']} – Besetzung"
         _auto = 1 if request.form.get("auto_derive") == "1" else 0
@@ -7566,8 +7654,8 @@ def admin_team_settings_wizard():
             )
         db.commit()
         db.close()
-        add_flash("Genehmigungsregeln gespeichert.", "success")
-        return redirect(f"{_wiz_base}&step=5")
+        add_flash("Genehmigungsregeln gespeichert. Team-Einrichtung abgeschlossen.", "success")
+        return redirect(url_for("admin.admin_home") + "#acc-teams")
 
     if request.method == "POST" and step == 1:
         flextag_label = (request.form.get("flextag_label") or "").strip() or None
@@ -7610,16 +7698,24 @@ def admin_team_settings_wizard():
         rows_m = ""
         for m in _members:
             _mname = _html.escape(m["display_name"] or m["username"])
-            _lead_badge = " <span class='small' style='color:var(--ac);'>Leiter</span>" if m["is_lead"] else ""
+            _lead_badge = " <span class='small' style='color:#eab308;'>👑 Leiter</span>" if m["is_lead"] else ""
+            _lead_toggle = f"""
+                  <form method="post" action="{_wiz_base}&step=2" style="display:inline;">
+                    <input type="hidden" name="action" value="toggle_lead">
+                    <input type="hidden" name="member_id" value="{m['id']}">
+                    <input type="hidden" name="is_lead" value="{0 if m['is_lead'] else 1}">
+                    <button class="btn btn-sm" type="submit">{"👑 Leiter entfernen" if m['is_lead'] else "👑 Zum Leiter machen"}</button>
+                  </form>"""
             vc_m = _vacation_calc(m["id"], _year_m)
             _sb_m = _fmt_minutes_signed(_get_start_balance_minutes(m["id"]))
             rows_m += f"""
             <div style="border:1px solid var(--bd);border-radius:8px;padding:10px 12px;margin-bottom:10px;">
               <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;">
                 <b>{_mname}</b>{_lead_badge}
-                <div style="display:flex;gap:6px;flex-wrap:wrap;">
+                <div style="display:flex;gap:6px;flex-wrap:wrap;align-items:center;">
                   <a class="btn btn-sm" href="/admin/user/{m['id']}/schedule">🕐 Arbeitszeiten</a>
                   <a class="btn btn-sm" href="/admin/users/{m['id']}/edit">⚙️ Details</a>
+                  {_lead_toggle}
                 </div>
               </div>
               <form method="post" action="{_wiz_base}&step=2"
@@ -7665,7 +7761,13 @@ def admin_team_settings_wizard():
         plan_rows = "".join(
             f'<li style="margin-bottom:6px;">{_html.escape(p["name"])} '
             f'{"" if p["active"] else "<span class=small style=color:var(--mu);>(inaktiv)</span>"} '
-            f'— <a href="/staffing?plan_id={p["id"]}">📅 Wochenansicht öffnen</a></li>'
+            f'— <a href="/staffing?plan_id={p["id"]}">📅 Wochenansicht öffnen</a> '
+            f'<form method="post" action="{_wiz_base}&step=3" style="display:inline;" '
+            f'onsubmit="return confirm(\'Plan „{_html.escape(p["name"])}“ inkl. Slots und Zuweisungen wirklich löschen?\');">'
+            f'<input type="hidden" name="action" value="delete_plan">'
+            f'<input type="hidden" name="plan_id" value="{p["id"]}">'
+            f'<button class="btn danger btn-sm" type="submit" style="padding:1px 8px;margin-left:6px;">Löschen</button>'
+            f'</form></li>'
             for p in _plans
         ) or "<li style='color:var(--mu);'>Noch kein Besetzungsplan vorhanden.</li>"
         body = f"""
@@ -7752,51 +7854,13 @@ def admin_team_settings_wizard():
           <form method="post" action="{_wiz_base}&step=4">
             {rows_a if rows_a else "<p class='small' style='color:var(--mu);'>Keine Mitglieder.</p>"}
             <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:8px;">
-              <button class="btn primary btn-sm" type="submit">Speichern &amp; weiter →</button>
-              <a class="btn btn-sm" href="{_wiz_base}&step=5">Überspringen</a>
+              <button class="btn primary btn-sm" type="submit">Speichern &amp; abschließen ✔</button>
+              <a class="btn btn-sm" href="/admin#acc-teams">Überspringen &amp; abschließen</a>
             </div>
           </form>
         </div>
         """
         return render_template_string(layout("Team-Wizard – Genehmigungen", body, u, APP_VERSION))
-
-    # ── Schritt 5: Sonderöffnungszeiten + Abschluss ────────────────────────
-    if step == 5:
-        _specials = db.execute(
-            "SELECT * FROM special_opening_hours WHERE team_id=? AND day>=? ORDER BY day",
-            (team_id, _dt.date.today().isoformat())
-        ).fetchall()
-        db.close()
-        sp_rows = "".join(
-            f'<tr><td>{_fmt_date_de(s["day"])}</td><td>{s["time_from"]}–{s["time_to"]}</td>'
-            f'<td>{"Soll angepasst" if s["hours_mode"] == "adjust" else "Soll bleibt (Gleitzeit)"}</td>'
-            f'<td>{s["min_staff"] if s["min_staff"] is not None else "–"} / {s["min_leads"] if s["min_leads"] is not None else "–"}</td>'
-            f'<td class="small">{_html.escape(s["note"] or "")}</td>'
-            f'<td><form method="post" action="/admin/teams/special-hours/{s["id"]}/delete" style="display:inline;">'
-            f'<button class="btn danger btn-sm" type="submit" style="padding:2px 8px;">×</button></form></td></tr>'
-            for s in _specials
-        ) or '<tr><td colspan="6" class="small" style="color:var(--mu);">Keine kommenden Sonderöffnungszeiten.</td></tr>'
-        body = f"""
-        {flash_html()}
-        {indicator}
-        <div class="card">
-          <h3 style="margin-top:0;">🕒 Sonderöffnungszeiten — {_html.escape(team["name"])}</h3>
-          <p class="small" style="color:var(--mu);">
-            Abweichende Öffnungs-/Anwesenheitszeiten für einzelne Tage (z. B. verkürzter
-            Dienstag 8–15 Uhr). Betroffene Mitglieder werden benachrichtigt; je nach Modus
-            wird das Tages-Soll angepasst oder die Differenz läuft über das Gleitzeitkonto.
-          </p>
-          <table style="width:100%;border-collapse:collapse;font-size:13px;margin-bottom:12px;">
-            <thead><tr><th>Datum</th><th>Fenster</th><th>Stunden</th><th>Min. MA/Leiter</th><th>Notiz</th><th></th></tr></thead>
-            <tbody>{sp_rows}</tbody>
-          </table>
-          <div style="display:flex;gap:8px;flex-wrap:wrap;">
-            <a class="btn primary btn-sm" href="/admin/teams/special-hours?team_id={team_id}">+ Sonderöffnungszeit anlegen</a>
-            <a class="btn btn-sm" href="/admin#acc-teams">✔ Wizard abschließen</a>
-          </div>
-        </div>
-        """
-        return render_template_string(layout("Team-Wizard – Sonderzeiten", body, u, APP_VERSION))
 
     # ── Schritt 1: Team-Einstellungen (Formular) ───────────────────────────
     db.close()
@@ -7979,7 +8043,7 @@ def admin_team_special_hours():
             add_flash(f"{len(_members_n)} Mitglied(er) werden benachrichtigt.", "success")
 
         add_flash(f"Sonderöffnungszeit für {_fmt_date_de(day)} gespeichert.", "success")
-        return redirect(f"/admin/teams/settings-wizard?team_id={team_id}&step=5")
+        return redirect("/admin#acc-special-hours")
 
     db.close()
     _tomorrow = (_dt.date.today() + _dt.timedelta(days=1)).isoformat()
@@ -8032,7 +8096,7 @@ def admin_team_special_hours():
             Betroffene Mitglieder per E-Mail/Telegram benachrichtigen</label>
         </div>
         <button class="btn primary" type="submit">Speichern</button>
-        <a class="btn" href="/admin/teams/settings-wizard?team_id={team_id}&step=5">Abbrechen</a>
+        <a class="btn" href="/admin#acc-special-hours">Abbrechen</a>
       </form>
     </div>
     """
@@ -8058,7 +8122,7 @@ def admin_team_special_hours_delete(sid: int):
     _tid = row["team_id"]
     db.close()
     add_flash("Sonderöffnungszeit gelöscht.", "success")
-    return redirect(f"/admin/teams/settings-wizard?team_id={_tid}&step=5")
+    return redirect("/admin#acc-special-hours")
 
 
 _MONTH_NAMES = ["", "Januar", "Februar", "März", "April", "Mai", "Juni",
@@ -8971,18 +9035,27 @@ def admin_staffing():
     if request.method == "POST":
         action = request.form.get("action")
 
-        # team_admin darf hier ausschließlich Zuweisungen (Sondereinsatz/manuelle
-        # Zuordnung) für Pläne des eigenen Teams vornehmen — Plan-/Slot-Verwaltung
-        # (anlegen, bearbeiten, löschen) bleibt sysadmin/timemanager vorbehalten.
+        # team_admin: volle Plan-/Slot-Verwaltung, aber ausschließlich für
+        # Pläne/Teams der eigenen team_restriction.
         if u.get("admin_role") == "team_admin":
-            if action != "save_assignments":
-                db.close()
-                abort(403)
-            _sid_check = int(request.form.get("slot_id", 0) or 0)
-            _plan_row = db.execute(
-                "SELECT plan_id FROM staffing_slots WHERE id=?", (_sid_check,)
-            ).fetchone()
-            if not _plan_row or not _can_assign_staffing_for_plan(u, _plan_row["plan_id"]):
+            _own_sg = {int(x) for x in (u.get("team_restriction") or "").split(",") if x.strip().isdigit()}
+
+            def _plan_ok_sg(pid):
+                _pr = db.execute("SELECT team_id FROM staffing_plans WHERE id=?", (pid,)).fetchone()
+                return bool(_pr and _pr["team_id"] in _own_sg)
+
+            _allowed_sg = False
+            if action == "create_plan":
+                _allowed_sg = int(request.form.get("team_id", 0) or 0) in _own_sg
+            elif action in ("edit_plan", "delete_plan", "create_slot"):
+                _allowed_sg = _plan_ok_sg(int(request.form.get("plan_id", 0) or 0))
+            elif action in ("delete_slot", "edit_slot", "save_assignments"):
+                _sid_check = int(request.form.get("slot_id", 0) or 0)
+                _plan_row = db.execute(
+                    "SELECT plan_id FROM staffing_slots WHERE id=?", (_sid_check,)
+                ).fetchone()
+                _allowed_sg = bool(_plan_row and _plan_ok_sg(_plan_row["plan_id"]))
+            if not _allowed_sg:
                 db.close()
                 abort(403)
 
@@ -9014,6 +9087,22 @@ def admin_staffing():
                 )
                 db.commit()
                 add_flash(t("success.plan_updated"), "success")
+
+        elif action == "delete_plan":
+            _dp_pid = int(request.form.get("plan_id", 0))
+            if _dp_pid:
+                db.execute("DELETE FROM staffing_assignments WHERE slot_id IN "
+                           "(SELECT id FROM staffing_slots WHERE plan_id=?)", (_dp_pid,))
+                db.execute("DELETE FROM staffing_overrides WHERE plan_id=?", (_dp_pid,))
+                db.execute("DELETE FROM staffing_slots WHERE plan_id=?", (_dp_pid,))
+                try:
+                    db.execute("UPDATE user_schedules SET sync_to_staffing=0, sync_plan_id=NULL "
+                               "WHERE sync_plan_id=?", (_dp_pid,))
+                except Exception:
+                    pass
+                db.execute("DELETE FROM staffing_plans WHERE id=?", (_dp_pid,))
+                db.commit()
+                add_flash("Besetzungsplan gelöscht.", "success")
 
         elif action == "create_slot":
             plan_id    = int(request.form.get("plan_id", 0))

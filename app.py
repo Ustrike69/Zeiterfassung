@@ -38,7 +38,7 @@ from blueprints.my_schedule import my_schedule_bp
 from blueprints.ai_assistant import ai_assistant_bp
 
 
-APP_VERSION = "v3.0.27.dev3"
+APP_VERSION = "v3.0.27.dev4"
 
 IS_DEV = os.environ.get("ZEITERFASSUNG_DEV_MODE") == "1"
 if IS_DEV:
@@ -7084,6 +7084,13 @@ def _render_admin_staffing_inline(teams, plans, slots, all_assignments, u) -> st
                   </label>
                   <button class="btn btn-sm" type="submit"
                           style="font-size:12px;padding:3px 8px;">{t("btn.save")}</button>
+                </form>
+                <form method="post" action="/admin/staffing" style="display:inline;"
+                      onsubmit="return confirm('Plan „{pname}“ inkl. Slots und Zuweisungen wirklich löschen?');">
+                  <input type="hidden" name="action" value="delete_plan">
+                  <input type="hidden" name="plan_id" value="{pid}">
+                  <button class="btn danger btn-sm" type="submit"
+                          style="font-size:12px;padding:3px 8px;">Löschen</button>
                 </form>
               </div>
               {slots_html if slots_html else f'<p style="font-size:12px;color:var(--mu);margin-bottom:8px;">{t("staffing.no_slots")}</p>'}
