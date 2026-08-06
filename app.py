@@ -38,7 +38,7 @@ from blueprints.my_schedule import my_schedule_bp
 from blueprints.ai_assistant import ai_assistant_bp
 
 
-APP_VERSION = "v3.0.25.dev11"
+APP_VERSION = "v3.0.25.dev12"
 
 IS_DEV = os.environ.get("ZEITERFASSUNG_DEV_MODE") == "1"
 if IS_DEV:
@@ -2575,7 +2575,20 @@ def _sched_daily_blocks_html(sched_id, mode: str,
             f'<div id="sdb-{wd}">{blk_html}</div>'
             f'<button type="button" onclick="sdbAdd({wd})" '
             f'style="font-size:12px;color:var(--ac);background:none;border:none;cursor:pointer;padding:0;">'
-            f'+ {t("settings.schedule_add_block")}</button>'
+            f'+ {t("settings.schedule_add_block")}</button> '
+            f'<button type="button" onclick="sdbToggleCopy({wd})" '
+            f'style="font-size:12px;color:var(--ac);background:none;border:none;cursor:pointer;padding:0;margin-left:8px;">'
+            f'📋 Auf andere Tage übertragen</button>'
+            f'<div id="sdb-copy-{wd}" style="display:none;margin-top:6px;padding:6px 8px;'
+            f'background:var(--bg);border-radius:4px;font-size:12px;">'
+            + "".join(
+                f'<label style="margin-right:8px;"><input type="checkbox" class="sdb-copy-target-{wd}" value="{tgt}"> {_WD_LABELS[tgt]}</label>'
+                for tgt in range(7) if tgt != wd
+            ) +
+            f'<button type="button" onclick="sdbCopyBlocks({wd})" '
+            f'style="font-size:12px;padding:2px 8px;border-radius:4px;background:var(--ac);color:#fff;border:none;cursor:pointer;margin-left:6px;">'
+            f'Übernehmen</button>'
+            f'</div>'
             f'<div class="sched-exceptions" id="exc-{wd}">{exc_html}</div>'
             f'<button type="button" onclick="addSchedException({wd})" '
             f'style="font-size:12px;color:var(--ac);background:none;border:none;cursor:pointer;padding:0;margin-top:2px;">'
@@ -2657,6 +2670,35 @@ def _sched_daily_blocks_html(sched_id, mode: str,
             +'style="background:none;border:none;color:#dc2626;cursor:pointer;font-size:16px;padding:0 4px;">×</button>';
           c.appendChild(d);
           _timeMaskAttachAll(d);
+        }}
+        function sdbToggleCopy(wd) {{
+          var el = document.getElementById('sdb-copy-' + wd);
+          el.style.display = el.style.display === 'none' ? 'block' : 'none';
+        }}
+        function sdbCopyBlocks(sourceWd) {{
+          var sourceRows = document.getElementById('sdb-' + sourceWd).querySelectorAll('.sdb-row');
+          var targets = document.querySelectorAll('.sdb-copy-target-' + sourceWd + ':checked');
+          targets.forEach(function(cb) {{
+            var targetWd = cb.value;
+            var targetContainer = document.getElementById('sdb-' + targetWd);
+            targetContainer.innerHTML = '';
+            sourceRows.forEach(function(row) {{
+              var inputs = row.querySelectorAll('input.time-mask');
+              var d = document.createElement('div');
+              d.className = 'sdb-row';
+              d.style.cssText = 'display:flex;align-items:center;gap:6px;margin-bottom:4px;';
+              var si = 'width:100px;background:var(--surface);color:var(--fg);border:1px solid var(--br);border-radius:4px;padding:4px 6px;';
+              d.innerHTML =
+                '<input type="text" class="time-mask" name="block_' + targetWd + '_from[]" value="' + (inputs[0] ? inputs[0].value : '') + '" style="' + si + '">' +
+                '<span>–</span>' +
+                '<input type="text" class="time-mask" name="block_' + targetWd + '_to[]" value="' + (inputs[1] ? inputs[1].value : '') + '" style="' + si + '">' +
+                '<button type="button" onclick="this.parentElement.remove()" style="background:none;border:none;color:#dc2626;cursor:pointer;font-size:16px;padding:0 4px;">×</button>';
+              targetContainer.appendChild(d);
+              _timeMaskAttachAll(d);
+            }});
+          }});
+          sdbToggleCopy(sourceWd);
+          sdbCalcWeeklyTotal();
         }}
         function addSchedException(wd){{
           var container=document.getElementById('exc-'+wd);
@@ -2741,18 +2783,20 @@ def _sched_form_html(sched, action_url: str, back_url: str, show_auto_breaks: bo
           </div>
         </div>
         <hr style="margin:12px 0;">
-        <div style="margin-bottom:10px;">
-          <label><b>Arbeitstage</b></label><br>
-          <label><input type="checkbox" name="wd_mon" value="1" {chk(1)}> Mo</label>
-          <label><input type="checkbox" name="wd_tue" value="1" {chk(2)}> Di</label>
-          <label><input type="checkbox" name="wd_wed" value="1" {chk(4)}> Mi</label>
-          <label><input type="checkbox" name="wd_thu" value="1" {chk(8)}> Do</label>
-          <label><input type="checkbox" name="wd_fri" value="1" {chk(16)}> Fr</label>
-          <label><input type="checkbox" name="wd_sat" value="1" {chk(32)}> Sa</label>
-          <label><input type="checkbox" name="wd_sun" value="1" {chk(64)}> So</label>
-        </div>
-        <div style="margin-bottom:10px;">
-          <label><input type="checkbox" name="block_weekends_holidays" value="1" {block_chk}> Arbeiten an Wochenende/Feiertag blockieren (Standard)</label>
+        <div id="sform-workdays">
+          <div style="margin-bottom:10px;">
+            <label><b>Arbeitstage</b></label><br>
+            <label><input type="checkbox" name="wd_mon" value="1" {chk(1)}> Mo</label>
+            <label><input type="checkbox" name="wd_tue" value="1" {chk(2)}> Di</label>
+            <label><input type="checkbox" name="wd_wed" value="1" {chk(4)}> Mi</label>
+            <label><input type="checkbox" name="wd_thu" value="1" {chk(8)}> Do</label>
+            <label><input type="checkbox" name="wd_fri" value="1" {chk(16)}> Fr</label>
+            <label><input type="checkbox" name="wd_sat" value="1" {chk(32)}> Sa</label>
+            <label><input type="checkbox" name="wd_sun" value="1" {chk(64)}> So</label>
+          </div>
+          <div style="margin-bottom:10px;">
+            <label><input type="checkbox" name="block_weekends_holidays" value="1" {block_chk}> Arbeiten an Wochenende/Feiertag blockieren (Standard)</label>
+          </div>
         </div>
         <hr style="margin:12px 0;">
         <div id="sform-daily-hours" style="display:none;">
@@ -2783,6 +2827,7 @@ def _sched_form_html(sched, action_url: str, back_url: str, show_auto_breaks: bo
         document.getElementById('sform-weekly').style.display = m==='weekly' ? '' : 'none';
         document.getElementById('sform-daily-hours').style.display = m==='daily_hours' ? '' : 'none';
         document.getElementById('sform-daily-blocks').style.display = m==='daily' ? '' : 'none';
+        document.getElementById('sform-workdays').style.display = m==='daily' ? 'none' : '';
       }}
       switchSchedModeForm('{mode}');
       </script>"""
