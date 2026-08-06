@@ -1255,8 +1255,20 @@ def admin_users_edit(user_id: int):
             f'</div>'
         )
 
+    _editing_other_banner = ""
+    if user_id != u["id"]:
+        _target_name_b = _html.escape(r["username"])
+        _editing_other_banner = f'''
+        <div style="background:#f59e0b;color:#1c1917;padding:10px 16px;
+             border-radius:8px;font-weight:600;margin-bottom:16px;
+             display:flex;align-items:center;gap:8px;">
+          ✏️ Du bearbeitest gerade die Einstellungen von <strong>{_target_name_b}</strong>
+        </div>
+        '''
+
     body = f'''
     {flash_html()}
+    {_editing_other_banner}
     {FORM_ASSETS_JS}
     <div style="margin-bottom:12px;">
       <a href="/admin" class="btn btn-sm">← {t('nav.admin')}</a>
@@ -1962,8 +1974,19 @@ def admin_user_schedule(uid: int):
 
     blocks_html = _sched_daily_blocks_html(sched_id, "daily")
     vf = sched.get("valid_from") or datetime.date.today().isoformat()
+    _editing_other_banner = ""
+    if uid != u["id"]:
+        _target_name_b = _html.escape(display)
+        _editing_other_banner = f'''
+        <div style="background:#f59e0b;color:#1c1917;padding:10px 16px;
+             border-radius:8px;font-weight:600;margin-bottom:16px;
+             display:flex;align-items:center;gap:8px;">
+          ✏️ Du bearbeitest gerade die Einstellungen von <strong>{_target_name_b}</strong>
+        </div>
+        '''
     body = f"""
     {flash_html()}
+    {_editing_other_banner}
     <div style="max-width:700px;margin:1.5rem auto;">
       <div style="margin-bottom:1rem;">
         <a href="/admin/users/{uid}/edit" class="btn btn-sm">← {_html.escape(display)}</a>
@@ -2077,8 +2100,19 @@ def admin_user_presets(user_id: int):
         f"<th></th></tr></thead><tbody>{presets_rows}</tbody></table>"
         if presets else f"<p style='color:var(--mu);font-size:13px;margin-bottom:12px;'>{t('settings.preset_hint')}</p>"
     )
+    _editing_other_banner = ""
+    if user_id != u["id"]:
+        _target_name_b = _html.escape(display)
+        _editing_other_banner = f'''
+        <div style="background:#f59e0b;color:#1c1917;padding:10px 16px;
+             border-radius:8px;font-weight:600;margin-bottom:16px;
+             display:flex;align-items:center;gap:8px;">
+          ✏️ Du bearbeitest gerade die Einstellungen von <strong>{_target_name_b}</strong>
+        </div>
+        '''
     body = f"""
     {flash_html()}
+    {_editing_other_banner}
     <div style='max-width:700px;margin:1.5rem auto;'>
       <div style='margin-bottom:1rem;'>
         <a href='/admin/users/{user_id}/edit' class='btn btn-sm'>← {_html.escape(display)}</a>
@@ -2540,11 +2574,26 @@ def admin_home():
         "LEFT JOIN users u ON u.id=pl.locked_by WHERE pl.year=? ORDER BY pl.user_id, pl.period_type, pl.month",
         (sel_year,),
     ).fetchall()
-    teams = db.execute(
-        "SELECT t.*, COUNT(ut.user_id) as member_count "
-        "FROM teams t LEFT JOIN user_teams ut ON ut.team_id=t.id "
-        "GROUP BY t.id ORDER BY t.name"
-    ).fetchall()
+    if u.get("admin_role") == "team_admin":
+        _restriction_th = u.get("team_restriction") or ""
+        _ids_th = [x for x in _restriction_th.split(",") if x.strip().isdigit()]
+        if _ids_th:
+            _ph_th = ",".join("?" * len(_ids_th))
+            teams = db.execute(
+                f"SELECT t.*, COUNT(ut.user_id) as member_count "
+                f"FROM teams t LEFT JOIN user_teams ut ON ut.team_id=t.id "
+                f"WHERE t.id IN ({_ph_th}) "
+                f"GROUP BY t.id ORDER BY t.name",
+                _ids_th
+            ).fetchall()
+        else:
+            teams = []
+    else:
+        teams = db.execute(
+            "SELECT t.*, COUNT(ut.user_id) as member_count "
+            "FROM teams t LEFT JOIN user_teams ut ON ut.team_id=t.id "
+            "GROUP BY t.id ORDER BY t.name"
+        ).fetchall()
     _tm_rows = db.execute("SELECT team_id, user_id FROM user_teams").fetchall()
     team_members: dict = {}
     for _r in _tm_rows:

@@ -354,7 +354,7 @@ def settings_view():
 
     _WD_NAMES_VOC = [t("wd.mon"), t("wd.tue"), t("wd.wed"), t("wd.thu"),
                      t("wd.fri"), t("wd.sat"), t("wd.sun")]
-    _voc_show = bool(_voc_entries) or bool(u.get("is_apprentice"))
+    _voc_show = bool(u.get("is_apprentice"))
 
     def _fmt_time_voc(s):
         return s[:5] if s else "–"
