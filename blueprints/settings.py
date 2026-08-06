@@ -678,12 +678,6 @@ function wizValidate(e){{
             </form>
           </div>
 
-          <div class="acc-sub">
-            <div class="small" style="color:var(--mu);">{t('settings.tracking_start_lbl')}</div>
-            <div style="font-size:14px;font-weight:600;margin-top:2px;">{_fmt_date_de(u.get("tracking_start_date")) or "–"}</div>
-            <div class="small" style="color:var(--mu);margin-top:2px;">{t('settings.tracking_start_hint')}</div>
-          </div>
-
           {f"""<div class="acc-sub">
             <b style="font-size:14px;">{t('settings.time_mode_section')}</b>
             <p class="small" style="margin-top:6px;margin-bottom:10px;">{t('settings.time_mode_desc')}</p>
