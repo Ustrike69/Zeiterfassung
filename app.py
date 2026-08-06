@@ -38,7 +38,7 @@ from blueprints.my_schedule import my_schedule_bp
 from blueprints.ai_assistant import ai_assistant_bp
 
 
-APP_VERSION = "v3.0.27.dev4"
+APP_VERSION = "v3.0.27.dev5"
 
 IS_DEV = os.environ.get("ZEITERFASSUNG_DEV_MODE") == "1"
 if IS_DEV:
@@ -6601,12 +6601,22 @@ def _render_admin_teams_inline(teams, all_users, team_members, team_leads=None, 
             '''
         else:
             _member_list_html = "".join(
-                f'<li>{_html.escape(mu["display_name"] or mu["username"])}{" 👑" if mu["id"] in lead_ids_for_team else ""}</li>'
+                f'<li style="margin-bottom:4px;">'
+                f'{_html.escape(mu["display_name"] or mu["username"])}'
+                f'{" 👑" if mu["id"] in lead_ids_for_team else ""} '
+                f'<form method="post" action="/admin/teams" style="display:inline;">'
+                f'<input type="hidden" name="action" value="toggle_lead">'
+                f'<input type="hidden" name="team_id" value="{tid}">'
+                f'<input type="hidden" name="member_id" value="{mu["id"]}">'
+                f'<input type="hidden" name="is_lead" value="{0 if mu["id"] in lead_ids_for_team else 1}">'
+                f'<button class="btn btn-sm" type="submit" style="padding:1px 8px;font-size:11px;margin-left:6px;">'
+                f'{"👑 Leiter entfernen" if mu["id"] in lead_ids_for_team else "👑 Zum Leiter machen"}</button>'
+                f'</form></li>'
                 for mu in all_users if mu["id"] in member_ids
             ) or f'<li style="color:var(--mu);">{t("admin.no_data")}</li>'
             _members_block = f'''
               <p style="font-size:13px;font-weight:600;margin-bottom:8px;">{t('admin.team_members')}</p>
-              <ul style="margin:0 0 8px 20px;padding:0;font-size:13px;">{_member_list_html}</ul>
+              <ul style="margin:0 0 8px 20px;padding:0;font-size:13px;list-style:none;">{_member_list_html}</ul>
             '''
         team_rows += f"""
         <div class="acc" style="margin-bottom:8px;">

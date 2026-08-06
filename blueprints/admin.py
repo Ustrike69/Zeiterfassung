@@ -1099,6 +1099,11 @@ def admin_users_edit(user_id: int):
     r = db.execute("SELECT id, username, is_admin, is_active, tracking_start_date, admin_role, holiday_region, admin_only, enabled_absence_types, is_approver, approval_required_types, approver_id, team_restriction, end_date, balance_rollover, is_apprentice, vacation_entitlement_self_edit, vacation_carryover_self_edit, balance_start_self_edit, schedule_self_edit FROM users WHERE id=?", (user_id,)).fetchone()
     _all_approvers = db.execute("SELECT id, username, display_name FROM users WHERE is_approver=1 AND is_active=1 ORDER BY username").fetchall()
     _all_teams_edit = db.execute("SELECT id, name FROM teams ORDER BY name").fetchall()
+    _cur_team_row = db.execute(
+        "SELECT ut.team_id, ut.is_lead, tm.name AS team_name FROM user_teams ut "
+        "JOIN teams tm ON tm.id=ut.team_id WHERE ut.user_id=? ORDER BY ut.team_id LIMIT 1",
+        (user_id,)
+    ).fetchone()
     _entitlements = db.execute("SELECT * FROM user_vacation_entitlement WHERE user_id=? ORDER BY valid_from DESC", (user_id,)).fetchall()
     _voc_admin_entries = db.execute(
         "SELECT * FROM vocational_school WHERE user_id=? ORDER BY schedule_type, weekday, date_from", (user_id,)
@@ -1387,6 +1392,51 @@ def admin_users_edit(user_id: int):
         f'</select></div>'
         for field, label in _PERM_DEFS
     )
+    _cur_tid_e = _cur_team_row["team_id"] if _cur_team_row else None
+    _cur_lead_e = int(_cur_team_row["is_lead"] or 0) if _cur_team_row else 0
+    _lead_chk_e = "checked" if _cur_lead_e else ""
+    if is_sysadmin(u):
+        _team_opts_e = '<option value="">— kein Team —</option>' + "".join(
+            f'<option value="{tm_e["id"]}"{" selected" if tm_e["id"] == _cur_tid_e else ""}>'
+            f'{_html.escape(tm_e["name"])}</option>'
+            for tm_e in _all_teams_edit
+        )
+        _team_card_inner = f'''
+          <div style="display:flex;gap:14px;flex-wrap:wrap;align-items:flex-end;">
+            <div>
+              <label class="small" style="color:var(--mu);">Team</label><br>
+              <select name="team_id">{_team_opts_e}</select>
+            </div>
+            <label class="small" style="padding-bottom:6px;">
+              <input type="checkbox" name="is_lead" value="1" {_lead_chk_e}> 👑 Leiter
+            </label>
+            <button class="btn primary btn-sm" type="submit">Speichern</button>
+          </div>
+          <p class="small" style="color:var(--mu);margin-top:8px;">
+            Ein Mitarbeiter gehört immer genau <b>einem</b> Team an — teamübergreifend
+            arbeiten nur Systemadmin und HR-Manager.
+          </p>'''
+    elif _cur_team_row:
+        _team_card_inner = f'''
+          <div style="display:flex;gap:14px;flex-wrap:wrap;align-items:center;">
+            <div><span class="small" style="color:var(--mu);">Team:</span>
+              <b>{_html.escape(_cur_team_row["team_name"])}</b></div>
+            <label class="small">
+              <input type="checkbox" name="is_lead" value="1" {_lead_chk_e}> 👑 Leiter
+            </label>
+            <button class="btn primary btn-sm" type="submit">Speichern</button>
+          </div>'''
+    else:
+        _team_card_inner = '<p class="small" style="color:var(--mu);">Kein Team zugeordnet.</p>'
+    _team_card = f'''
+    <div class="card" id="team-card">
+      <h3 style="margin-top:0;">👥 Team &amp; Leiter</h3>
+      <form method="post" action="/admin/users/{user_id}/team">
+        {_team_card_inner}
+      </form>
+    </div>
+    '''
+
     _perm_accordion = f'''
     <div class="acc" id="acc-perms">
       <button class="acc-hdr" type="button" onclick="accToggle('acc-perms-body')">
@@ -1501,6 +1551,8 @@ def admin_users_edit(user_id: int):
     </form>
 
     <form method='post' action='/admin/users/{user_id}/reset-password' id='pw-reset-form'></form>
+
+    {_team_card}
 
     {_perm_accordion}
 
@@ -1908,6 +1960,47 @@ def admin_users_edit_post(user_id: int):
 
     add_flash(t("admin.user_saved"), "success")
     return redirect(f"/admin/users/{user_id}/edit")
+
+
+@admin_bp.post("/admin/users/<int:user_id>/team")
+@timemanager_required
+def admin_user_team_save(user_id: int):
+    from app import bootstrap, add_flash
+    bootstrap()
+    u = current_user()
+    if is_team_admin(u):
+        from app import _get_visible_user_ids
+        _visible = _get_visible_user_ids(u)
+        if _visible is not None and user_id not in _visible:
+            abort(403)
+    _is_lead_val = 1 if request.form.get("is_lead") == "1" else 0
+    db = connect()
+    if is_sysadmin(u):
+        _tid_raw = (request.form.get("team_id") or "").strip()
+        _new_tid = int(_tid_raw) if _tid_raw.isdigit() else None
+        # Ein Mitarbeiter gehört genau einem Team an: alle Zuordnungen ersetzen
+        db.execute("DELETE FROM user_teams WHERE user_id=?", (user_id,))
+        if _new_tid:
+            db.execute("INSERT INTO user_teams (user_id, team_id, is_lead) VALUES (?,?,?)",
+                       (user_id, _new_tid, _is_lead_val))
+        db.execute("UPDATE users SET primary_team_id=?, updated_at=datetime('now') WHERE id=?",
+                   (_new_tid, user_id))
+    else:
+        # team_admin/timemanager: nur Leiter-Status im bestehenden Team ändern
+        _cur = db.execute(
+            "SELECT team_id FROM user_teams WHERE user_id=? ORDER BY team_id LIMIT 1",
+            (user_id,)
+        ).fetchone()
+        if not _cur:
+            db.close()
+            add_flash("Kein Team zugeordnet.", "error")
+            return redirect(f"/admin/users/{user_id}/edit#team-card")
+        db.execute("UPDATE user_teams SET is_lead=? WHERE user_id=? AND team_id=?",
+                   (_is_lead_val, user_id, _cur["team_id"]))
+    db.commit()
+    db.close()
+    add_flash("Team-Zuordnung gespeichert.", "success")
+    return redirect(f"/admin/users/{user_id}/edit#team-card")
 
 
 @admin_bp.post("/admin/users/<int:user_id>/permissions")
@@ -7035,6 +7128,19 @@ def admin_teams():
                 )
             db.commit()
             add_flash(t("success.team_updated"), "success")
+        elif action == "toggle_lead":
+            tid = int(request.form.get("team_id", 0))
+            _mid_tl = int(request.form.get("member_id", 0) or 0)
+            if u.get("admin_role") == "team_admin":
+                _own_tl = {int(x) for x in (u.get("team_restriction") or "").split(",") if x.strip().isdigit()}
+                if tid not in _own_tl:
+                    db.close()
+                    abort(403)
+            _lead_val_tl = 1 if request.form.get("is_lead") == "1" else 0
+            db.execute("UPDATE user_teams SET is_lead=? WHERE user_id=? AND team_id=?",
+                       (_lead_val_tl, _mid_tl, tid))
+            db.commit()
+            add_flash("Leiter-Status aktualisiert.", "success")
         elif action == "set_allowed_modes":
             tid = int(request.form.get("team_id", 0))
             modes = [m for m in request.form.getlist("allowed_modes") if m in ("weekly", "daily_hours", "daily")]
