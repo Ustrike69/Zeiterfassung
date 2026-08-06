@@ -718,6 +718,26 @@ def init_db():
         created_at TEXT DEFAULT (datetime('now'))
     )""")
 
+    # v3.0.27.dev1 – Sonderöffnungszeiten pro Team
+    # hours_mode: 'adjust' = Soll wird auf Fensterlänge begrenzt (Differenz entfällt)
+    #             'keep'   = Soll bleibt; Differenz geht ins Gleitzeitkonto
+    db.execute("""CREATE TABLE IF NOT EXISTS special_opening_hours (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        team_id INTEGER NOT NULL REFERENCES teams(id) ON DELETE CASCADE,
+        day TEXT NOT NULL,
+        time_from TEXT NOT NULL,
+        time_to TEXT NOT NULL,
+        hours_mode TEXT DEFAULT 'adjust',
+        min_staff INTEGER DEFAULT NULL,
+        min_leads INTEGER DEFAULT NULL,
+        note TEXT DEFAULT '',
+        notified_at TEXT DEFAULT NULL,
+        created_by INTEGER REFERENCES users(id),
+        created_at TEXT DEFAULT (datetime('now')),
+        UNIQUE(team_id, day)
+    )""")
+    db.execute("CREATE INDEX IF NOT EXISTS idx_special_opening_day ON special_opening_hours(day)")
+
     # v3.0.2.dev5 – Zeitvorlagen
     db.execute("""CREATE TABLE IF NOT EXISTS user_time_presets (
         id INTEGER PRIMARY KEY AUTOINCREMENT,

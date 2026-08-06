@@ -38,7 +38,7 @@ from blueprints.my_schedule import my_schedule_bp
 from blueprints.ai_assistant import ai_assistant_bp
 
 
-APP_VERSION = "v3.0.26"
+APP_VERSION = "v3.0.27.dev1"
 
 IS_DEV = os.environ.get("ZEITERFASSUNG_DEV_MODE") == "1"
 if IS_DEV:
@@ -1868,7 +1868,43 @@ def _is_school_holiday(iso_day: str, user_id=None) -> bool:
         return False
 
 
+def _special_opening_cap_minutes(user_id: int, iso_day: str):
+    """Sonderöffnungszeit (hours_mode='adjust') eines Teams des Users am Tag:
+    liefert die Fensterlänge in Minuten als Soll-Obergrenze, sonst None.
+    Bei Modus 'keep' bleibt das Soll unverändert (Differenz → Gleitzeit)."""
+    db = connect()
+    try:
+        rows = db.execute("""
+            SELECT s.time_from, s.time_to FROM special_opening_hours s
+            JOIN user_teams ut ON ut.team_id=s.team_id
+            WHERE ut.user_id=? AND s.day=? AND s.hours_mode='adjust'
+        """, (user_id, iso_day)).fetchall()
+    except Exception:
+        return None
+    finally:
+        db.close()
+    caps = []
+    for r in rows:
+        try:
+            hf, mf = map(int, r["time_from"].split(":"))
+            ht, mt = map(int, r["time_to"].split(":"))
+            caps.append(max(0, (ht * 60 + mt) - (hf * 60 + mf)))
+        except Exception:
+            pass
+    return min(caps) if caps else None
+
+
 def _expected_minutes_for_day(user_id: int, iso_day: str) -> int:
+    base = _expected_minutes_for_day_base(user_id, iso_day)
+    if base <= 0:
+        return base
+    cap = _special_opening_cap_minutes(user_id, iso_day)
+    if cap is not None and cap < base:
+        return cap
+    return base
+
+
+def _expected_minutes_for_day_base(user_id: int, iso_day: str) -> int:
     # manual override has priority (if set)
     ov = _get_expected_override_minutes(user_id, iso_day)
     if ov is not None:
@@ -1975,6 +2011,16 @@ def _expected_minutes_for_day(user_id: int, iso_day: str) -> int:
 
 
 def _scheduled_minutes_ignoring_absence(user_id: int, iso_day: str) -> int:
+    base = _scheduled_minutes_ignoring_absence_base(user_id, iso_day)
+    if base <= 0:
+        return base
+    cap = _special_opening_cap_minutes(user_id, iso_day)
+    if cap is not None and cap < base:
+        return cap
+    return base
+
+
+def _scheduled_minutes_ignoring_absence_base(user_id: int, iso_day: str) -> int:
     """Like _expected_minutes_for_day but skips the absence check.
     Used to compute the Flextag deduction (how many minutes would have been required)."""
     ov = _get_expected_override_minutes(user_id, iso_day)
@@ -8395,6 +8441,19 @@ def _get_staffing_week_data(plan_id: int) -> dict:
     for o in overrides_w:
         override_map.setdefault((o["slot_id"], o["iso_date"]), []).append(o)
 
+    # Sonderöffnungszeiten des Teams in dieser Woche
+    special_hours = {}
+    try:
+        if _plan_row and _plan_row["team_id"]:
+            for _sp in db.execute(
+                "SELECT day, time_from, time_to, hours_mode, min_staff, min_leads, note "
+                "FROM special_opening_hours WHERE team_id=? AND day BETWEEN ? AND ?",
+                (_plan_row["team_id"], days[0].isoformat(), days[-1].isoformat())
+            ).fetchall():
+                special_hours[_sp["day"]] = dict(_sp)
+    except Exception:
+        pass
+
     db.close()
 
     _voc_cache_w: dict = {}
@@ -8419,7 +8478,8 @@ def _get_staffing_week_data(plan_id: int) -> dict:
             )
         return _voc_cache_w[key]
 
-    result = {"monday": monday, "days": days, "slots": [], "lead_label": lead_label}
+    result = {"monday": monday, "days": days, "slots": [], "lead_label": lead_label,
+              "special_hours": special_hours}
     for slot in slots:
         slot_days = []
         tf = slot["time_from"]
@@ -8655,6 +8715,7 @@ def _render_staffing_week(data: dict, plan_id: int) -> str:
         _hdb.close()
     except Exception:
         pass
+    _special_map = data.get("special_hours") or {}
     for day in days:
         _day_iso = day.isoformat()
         _is_hol = _hol_cache.get(_day_iso, False)
@@ -8670,6 +8731,15 @@ def _render_staffing_week(data: dict, plan_id: int) -> str:
             today_bg = "background:var(--ca);"
             _date_style = ""
             _hol_hint = ""
+        _sp = _special_map.get(_day_iso)
+        if _sp:
+            _sp_title = _html.escape(_sp.get("note") or "Sonderöffnungszeit")
+            _hol_hint += (f"<div style='font-size:10px;color:#d97706;font-weight:700;' title='{_sp_title}'>"
+                          f"🕒 {_sp['time_from']}–{_sp['time_to']}"
+                          + (f" · ≥{_sp['min_staff']} MA" if _sp.get("min_staff") is not None else "")
+                          + "</div>")
+            if not _is_hol:
+                today_bg = "background:color-mix(in srgb,#d97706 10%,var(--ca));"
         th += (f"<th style='padding:6px 10px;text-align:center;white-space:nowrap;"
                f"border-bottom:2px solid rgba(128,128,128,0.5);border-left:2px solid rgba(128,128,128,0.35);cursor:pointer;{today_bg}' "
                f"onclick=\"location.href='/staffing/day?date={_day_iso}&plan_id={plan_id}'\">"

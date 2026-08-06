@@ -122,11 +122,31 @@ def setup_post():
     return redirect(url_for("auth_routes.login"))
 
 
-def _onboarding_step_indicator(current_step: int, show_step0: bool = False) -> str:
+def _onboarding_skipped_steps(u: dict) -> set:
+    """Schritte, die der User mangels Selbstbearbeitungs-Berechtigung
+    nicht sieht (3=Zeitschema, 4=Urlaub, 5=Startsaldo). Die Werte werden
+    dann vom Admin/Team-Admin gepflegt."""
+    if u.get("admin_only"):
+        return set()
+    from app import _get_user_permission
+    skipped = set()
+    if not _get_user_permission(u["id"], "schedule"):
+        skipped.add(3)
+    if not (_get_user_permission(u["id"], "vacation_entitlement")
+            or _get_user_permission(u["id"], "vacation_carryover")):
+        skipped.add(4)
+    if not _get_user_permission(u["id"], "balance_start"):
+        skipped.add(5)
+    return skipped
+
+
+def _onboarding_step_indicator(current_step: int, show_step0: bool = False, skipped: set = None) -> str:
+    skipped = skipped or set()
     if show_step0:
         step_list = [(0, t("onboarding.step0")), (1, t("onboarding.step1")), (2, t("onboarding.step2")), (3, t("onboarding.step3")), (4, t("onboarding.step4")), (5, t("onboarding.step5")), (6, t("onboarding.step6"))]
     else:
         step_list = [(1, t("onboarding.step1")), (2, t("onboarding.step2")), (3, t("onboarding.step3")), (4, t("onboarding.step4")), (5, t("onboarding.step5")), (6, t("onboarding.step6"))]
+    step_list = [(i, label) for i, label in step_list if i not in skipped]
     items = []
     for i, label in step_list:
         if i < current_step:
@@ -164,8 +184,15 @@ def onboarding():
         step = 0 if _is_ob_sysadm else 1
     step = max(0 if _is_ob_sysadm else 1, min(6, step))
 
+    _ob_skipped = _onboarding_skipped_steps(u)
+    if step in _ob_skipped:
+        _nxt = step
+        while _nxt in _ob_skipped and _nxt < 6:
+            _nxt += 1
+        return redirect(f"/onboarding?step={_nxt}")
+
     today = datetime.date.today()
-    indicator = _onboarding_step_indicator(step, show_step0=_is_ob_sysadm)
+    indicator = _onboarding_step_indicator(step, show_step0=_is_ob_sysadm, skipped=_ob_skipped)
 
     if step == 0 and _is_ob_sysadm:
         cur_ao = 1 if u.get("admin_only") else 0
@@ -337,7 +364,24 @@ def onboarding():
         """
 
     elif step == 4:
+        from app import _get_user_permission as _gup4
+        _can_ent4 = _gup4(u["id"], "vacation_entitlement")
+        _can_co4 = _gup4(u["id"], "vacation_carryover")
         vc = _vacation_calc(u["id"], today.year)
+        _ent_field = (
+            f'<div><label>Urlaubsanspruch (Tage/Jahr)</label><br>'
+            f'<input type="number" name="entitlement_days" step="0.5" min="0" value="{vc["entitlement"]}" required></div>'
+            if _can_ent4 else
+            f'<div><label>Urlaubsanspruch (Tage/Jahr)</label><br>'
+            f'<b>{vc["entitlement"]:.1f}</b> <span class="small" style="color:var(--mu);">(wird vom Admin gepflegt)</span></div>'
+        )
+        _co_field = (
+            f'<div><label>Übertrag Vorjahr</label><br>'
+            f'<input type="number" name="carryover_days" step="0.5" min="0" value="{vc["carryover"]}" required></div>'
+            if _can_co4 else
+            f'<div><label>Übertrag Vorjahr</label><br>'
+            f'<b>{vc["carryover"]:.1f}</b> <span class="small" style="color:var(--mu);">(wird vom Admin gepflegt)</span></div>'
+        )
         body = f"""
         {flash_html()}
         {indicator}
@@ -345,10 +389,8 @@ def onboarding():
           <h3>Schritt 4 – Urlaubskontingent {today.year}</h3>
           <p class="small">Dein jährlicher Urlaubsanspruch und Übertrag aus dem Vorjahr. Kann jederzeit in den Einstellungen angepasst werden.</p>
           <form method="post" action="/onboarding?step=4" style="display:flex;flex-direction:column;gap:10px;max-width:340px;margin-top:12px;">
-            <div><label>Urlaubsanspruch (Tage/Jahr)</label><br>
-              <input type="number" name="entitlement_days" step="0.5" min="0" value="{vc['entitlement']}" required></div>
-            <div><label>Übertrag Vorjahr</label><br>
-              <input type="number" name="carryover_days" step="0.5" min="0" value="{vc['carryover']}" required></div>
+            {_ent_field}
+            {_co_field}
             <div style="display:flex;gap:8px;flex-wrap:wrap;">
               <button class="btn primary" type="submit">Weiter →</button>
               <a class="btn" href="/onboarding?step=5">Überspringen</a>
@@ -444,6 +486,13 @@ def onboarding_post():
         step = int(request.args.get("step") or 1)
     except (ValueError, TypeError):
         step = 1
+
+    _ob_skipped_p = _onboarding_skipped_steps(u)
+    if step in _ob_skipped_p:
+        _nxt_p = step
+        while _nxt_p in _ob_skipped_p and _nxt_p < 6:
+            _nxt_p += 1
+        return redirect(f"/onboarding?step={_nxt_p}")
 
     if step == 0:
         admin_only_val = 1 if (request.form.get("admin_only") or "0") == "1" else 0
@@ -553,9 +602,13 @@ def onboarding_post():
 
     elif step == 4:
         year = datetime.date.today().year
+        from app import _get_user_permission as _gup4p
+        _can_ent4p = _gup4p(u["id"], "vacation_entitlement")
+        _can_co4p = _gup4p(u["id"], "vacation_carryover")
+        vc_cur = _vacation_calc(u["id"], year)
         try:
-            entitlement = float(request.form.get("entitlement_days") or 0)
-            carryover = float(request.form.get("carryover_days") or 0)
+            entitlement = float(request.form.get("entitlement_days") or 0) if _can_ent4p else float(vc_cur["entitlement"])
+            carryover = float(request.form.get("carryover_days") or 0) if _can_co4p else float(vc_cur["carryover"])
             if entitlement < 0 or carryover < 0:
                 raise ValueError()
         except Exception:

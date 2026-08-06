@@ -7304,8 +7304,13 @@ def admin_team_wizard():
         <li>Arbeitszeitmodell: {"nur feste Arbeitszeiten" if team["allowed_schedule_modes"] == "daily" else "alle Modelle erlaubt"}</li>
         <li>Besetzungsplan: {"automatisch aus Arbeitszeiten" if plan else "kein Besetzungsplan angelegt"}</li>
       </ul>
-      <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:12px;">
-        <a class="btn primary btn-sm" href="/admin#acc-teams">Zur Team-Verwaltung</a>
+      <p class="small" style="margin-top:14px;color:var(--mu);">
+        Möchtest du jetzt die Team-Einstellungen (Öffnungs-/Erfassungsregeln, Genehmigungen,
+        Berechtigungen, Sonderöffnungszeiten) konfigurieren, oder bist du fertig?
+      </p>
+      <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:8px;">
+        <a class="btn primary btn-sm" href="/admin/teams/settings-wizard?team_id={team_id}">⚙️ Teameinstellungen anlegen →</a>
+        <a class="btn btn-sm" href="/admin#acc-teams">Fertig – zur Team-Verwaltung</a>
         {plan_link}
         <a class="btn btn-sm" href="/admin/teams/wizard?step=3&team_id={team_id}&admin_user_id={admin_user_id or ''}">+ Weiteren Mitarbeiter anlegen</a>
       </div>
@@ -7326,14 +7331,40 @@ def _team_settings_wizard_allowed(u: dict, team_id: int) -> bool:
     return False
 
 
+def _ts_wizard_indicator(step: int, team_id: int) -> str:
+    labels = ["Einstellungen", "Mitglieder", "Plan", "Genehmigungen", "Sonderzeiten"]
+    dots = ""
+    for i, lbl in enumerate(labels, start=1):
+        active = "background:var(--ac);color:#fff;" if i == step else (
+            "background:var(--ca);color:var(--mu);" if i > step else "background:#198754;color:#fff;"
+        )
+        dots += (
+            f'<a href="/admin/teams/settings-wizard?team_id={team_id}&step={i}" '
+            f'style="display:flex;flex-direction:column;align-items:center;gap:4px;flex:1;text-decoration:none;">'
+            f'<div style="width:26px;height:26px;border-radius:50%;{active}display:flex;'
+            f'align-items:center;justify-content:center;font-size:12px;font-weight:700;">{i}</div>'
+            f'<div style="font-size:11px;color:var(--mu);text-align:center;">{lbl}</div></a>'
+        )
+    return f'<div style="display:flex;gap:4px;margin-bottom:16px;">{dots}</div>'
+
+
 @admin_bp.route("/admin/teams/settings-wizard", methods=["GET", "POST"])
 @team_admin_required
 def admin_team_settings_wizard():
-    from app import bootstrap, flash_html, layout, APP_VERSION, add_flash, _parse_date_input, _date_input
+    from app import (bootstrap, flash_html, layout, APP_VERSION, add_flash, _parse_date_input,
+                     _date_input, _vacation_calc, _set_vacation_year, _get_start_balance_minutes,
+                     _set_start_balance_minutes, _fmt_minutes_signed, _parse_signed_hhmm_to_minutes,
+                     _fmt_date_de)
+    import datetime as _dt
     bootstrap()
     u = current_user()
 
     team_id = request.args.get("team_id", type=int)
+    try:
+        step = int(request.args.get("step", "1"))
+    except ValueError:
+        step = 1
+    step = max(1, min(5, step))
     db = connect()
 
     # team_admin: eigenes Team automatisch vorauswählen falls nicht angegeben
@@ -7352,7 +7383,66 @@ def admin_team_settings_wizard():
         db.close()
         abort(404)
 
-    if request.method == "POST":
+    _members = db.execute("""
+        SELECT u2.id, u2.username, u2.display_name, u2.email, u2.is_approver,
+               u2.approver_id, u2.approval_required_types, ut.is_lead
+        FROM users u2 JOIN user_teams ut ON ut.user_id=u2.id
+        WHERE ut.team_id=? AND u2.is_active=1 ORDER BY u2.display_name, u2.username
+    """, (team_id,)).fetchall()
+    _member_ids = {m["id"] for m in _members}
+    indicator = _ts_wizard_indicator(step, team_id)
+    _wiz_base = f"/admin/teams/settings-wizard?team_id={team_id}"
+
+    # ── POST-Verarbeitung ──────────────────────────────────────────────────
+    if request.method == "POST" and step == 2 and request.form.get("action") == "member_quick":
+        _mid = request.form.get("member_id", type=int)
+        if _mid not in _member_ids:
+            db.close()
+            abort(403)
+        _year_q = _dt.date.today().year
+        try:
+            _ent_q = float(request.form.get("entitlement_days") or 0)
+            _co_q = float(request.form.get("carryover_days") or 0)
+            if _ent_q < 0 or _co_q < 0:
+                raise ValueError()
+            _set_vacation_year(_mid, _year_q, _ent_q, _co_q)
+        except Exception:
+            add_flash("Ungültige Urlaubswerte.", "error")
+            db.close()
+            return redirect(f"{_wiz_base}&step=2")
+        _sb_raw = (request.form.get("start_balance") or "").strip()
+        if _sb_raw:
+            try:
+                _set_start_balance_minutes(_mid, _parse_signed_hhmm_to_minutes(_sb_raw))
+            except Exception:
+                add_flash("Startsaldo-Format ungültig (+HH:MM / -HH:MM).", "error")
+                db.close()
+                return redirect(f"{_wiz_base}&step=2")
+        db.close()
+        add_flash("Mitglied aktualisiert.", "success")
+        return redirect(f"{_wiz_base}&step=2")
+
+    if request.method == "POST" and step == 4:
+        for m in _members:
+            _mid = m["id"]
+            _is_appr = 1 if request.form.get(f"is_approver_{_mid}") == "1" else 0
+            _appr_id_raw = (request.form.get(f"approver_id_{_mid}") or "").strip()
+            _appr_id = int(_appr_id_raw) if _appr_id_raw.isdigit() else None
+            if _appr_id == _mid:
+                _appr_id = None
+            _type_ids = [v for v in request.form.getlist(f"approval_types_{_mid}") if v.isdigit()]
+            _art = ",".join(_type_ids) if _type_ids else None
+            db.execute(
+                "UPDATE users SET is_approver=?, approver_id=?, approval_required_types=?, "
+                "updated_at=datetime('now') WHERE id=?",
+                (_is_appr, _appr_id, _art, _mid),
+            )
+        db.commit()
+        db.close()
+        add_flash("Genehmigungsregeln gespeichert.", "success")
+        return redirect(f"{_wiz_base}&step=5")
+
+    if request.method == "POST" and step == 1:
         flextag_label = (request.form.get("flextag_label") or "").strip() or None
         time_tracking_mode = request.form.get("time_tracking_mode", "daily")
         if time_tracking_mode not in ("daily", "deviation"):
@@ -7385,18 +7475,200 @@ def admin_team_settings_wizard():
         db.commit()
         db.close()
         add_flash("Team-Einstellungen gespeichert.", "success")
-        return redirect(url_for("admin.admin_home") + "#acc-teams")
+        return redirect(f"{_wiz_base}&step=2")
 
+    # ── Schritt 2: Mitglieder ──────────────────────────────────────────────
+    if step == 2:
+        _year_m = _dt.date.today().year
+        rows_m = ""
+        for m in _members:
+            _mname = _html.escape(m["display_name"] or m["username"])
+            _lead_badge = " <span class='small' style='color:var(--ac);'>Leiter</span>" if m["is_lead"] else ""
+            vc_m = _vacation_calc(m["id"], _year_m)
+            _sb_m = _fmt_minutes_signed(_get_start_balance_minutes(m["id"]))
+            rows_m += f"""
+            <div style="border:1px solid var(--bd);border-radius:8px;padding:10px 12px;margin-bottom:10px;">
+              <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;">
+                <b>{_mname}</b>{_lead_badge}
+                <div style="display:flex;gap:6px;flex-wrap:wrap;">
+                  <a class="btn btn-sm" href="/admin/user/{m['id']}/schedule">🕐 Arbeitszeiten</a>
+                  <a class="btn btn-sm" href="/admin/users/{m['id']}/edit">⚙️ Details</a>
+                </div>
+              </div>
+              <form method="post" action="{_wiz_base}&step=2"
+                    style="display:flex;gap:10px;flex-wrap:wrap;align-items:flex-end;margin-top:8px;">
+                <input type="hidden" name="action" value="member_quick">
+                <input type="hidden" name="member_id" value="{m['id']}">
+                <div><label class="small" style="color:var(--mu);">Urlaub {_year_m} (Tage)</label><br>
+                  <input type="number" name="entitlement_days" step="0.5" min="0" value="{vc_m['entitlement']}" style="width:90px;"></div>
+                <div><label class="small" style="color:var(--mu);">Übertrag (Tage)</label><br>
+                  <input type="number" name="carryover_days" step="0.5" min="0" value="{vc_m['carryover']}" style="width:90px;"></div>
+                <div><label class="small" style="color:var(--mu);">Startsaldo</label><br>
+                  <input type="text" name="start_balance" value="{_sb_m}" placeholder="+00:00" style="width:90px;"></div>
+                <button class="btn btn-sm primary" type="submit">Speichern</button>
+              </form>
+            </div>"""
+        if not rows_m:
+            rows_m = "<p class='small' style='color:var(--mu);'>Noch keine aktiven Mitglieder in diesem Team.</p>"
+        db.close()
+        body = f"""
+        {flash_html()}
+        {indicator}
+        <div class="card">
+          <h3 style="margin-top:0;">👥 Mitglieder — {_html.escape(team["name"])}</h3>
+          <p class="small" style="color:var(--mu);">
+            Lege neue Mitglieder an und pflege pro Mitglied Arbeitszeiten (Zeitschema),
+            Urlaubskontingent und Gleitzeit-Startsaldo.
+          </p>
+          {rows_m}
+          <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:12px;">
+            <a class="btn btn-sm" href="/admin/users/new?team_id={team_id}">+ Mitglied anlegen</a>
+            <a class="btn primary btn-sm" href="{_wiz_base}&step=3">Weiter: Besetzungsplan →</a>
+          </div>
+        </div>
+        """
+        return render_template_string(layout("Team-Wizard – Mitglieder", body, u, APP_VERSION))
+
+    # ── Schritt 3: Besetzungsplan ──────────────────────────────────────────
+    if step == 3:
+        _plans = db.execute(
+            "SELECT id, name, active FROM staffing_plans WHERE team_id=? ORDER BY name", (team_id,)
+        ).fetchall()
+        db.close()
+        plan_rows = "".join(
+            f'<li style="margin-bottom:6px;">{_html.escape(p["name"])} '
+            f'{"" if p["active"] else "<span class=small style=color:var(--mu);>(inaktiv)</span>"} '
+            f'— <a href="/staffing?plan_id={p["id"]}">📅 Wochenansicht öffnen</a></li>'
+            for p in _plans
+        ) or "<li style='color:var(--mu);'>Noch kein Besetzungsplan vorhanden.</li>"
+        body = f"""
+        {flash_html()}
+        {indicator}
+        <div class="card">
+          <h3 style="margin-top:0;">📅 Besetzungsplan — {_html.escape(team["name"])}</h3>
+          <p class="small" style="color:var(--mu);">
+            Der Besetzungsplan legt fest, wie viele Mitarbeiter/Leiter wann anwesend sein
+            müssen. Feiertage der Team-Region werden dabei automatisch ausgenommen.
+          </p>
+          <ul style="margin:10px 0 14px 18px;">{plan_rows}</ul>
+          <div style="display:flex;gap:8px;flex-wrap:wrap;">
+            <a class="btn btn-sm" href="/admin#acc-staffing">Pläne verwalten (anlegen/ändern)</a>
+            <a class="btn primary btn-sm" href="{_wiz_base}&step=4">Weiter: Genehmigungen →</a>
+          </div>
+        </div>
+        """
+        return render_template_string(layout("Team-Wizard – Besetzungsplan", body, u, APP_VERSION))
+
+    # ── Schritt 4: Genehmigungen ───────────────────────────────────────────
+    if step == 4:
+        _abs_types = db.execute("SELECT id, name FROM absence_types WHERE active=1 ORDER BY name").fetchall()
+        _approver_opts_src = [m for m in _members]
+        rows_a = ""
+        for m in _members:
+            _mid = m["id"]
+            _mname = _html.escape(m["display_name"] or m["username"])
+            _cur_art = {x for x in (m["approval_required_types"] or "").split(",") if x.strip().isdigit()}
+            _appr_opts = '<option value="">— kein Genehmiger —</option>' + "".join(
+                f'<option value="{a["id"]}"{" selected" if m["approver_id"] == a["id"] else ""}>'
+                f'{_html.escape(a["display_name"] or a["username"])}</option>'
+                for a in _approver_opts_src if a["id"] != _mid
+            )
+            _type_boxes = "".join(
+                f'<label style="margin-right:8px;white-space:nowrap;">'
+                f'<input type="checkbox" name="approval_types_{_mid}" value="{at["id"]}"'
+                f'{" checked" if str(at["id"]) in _cur_art else ""}> {_html.escape(at["name"])}</label>'
+                for at in _abs_types
+            )
+            rows_a += f"""
+            <div style="border:1px solid var(--bd);border-radius:8px;padding:10px 12px;margin-bottom:10px;">
+              <div style="display:flex;justify-content:space-between;gap:8px;flex-wrap:wrap;align-items:center;">
+                <b>{_mname}</b>
+                <label class="small"><input type="checkbox" name="is_approver_{_mid}" value="1"
+                       {"checked" if m["is_approver"] else ""}> darf Anträge genehmigen</label>
+              </div>
+              <div style="margin-top:8px;display:flex;gap:14px;flex-wrap:wrap;align-items:flex-start;">
+                <div>
+                  <label class="small" style="color:var(--mu);">Wird genehmigt von</label><br>
+                  <select name="approver_id_{_mid}">{_appr_opts}</select>
+                </div>
+                <div style="flex:1;min-width:220px;">
+                  <label class="small" style="color:var(--mu);">Diese Abwesenheiten sind genehmigungspflichtig</label><br>
+                  <div style="margin-top:4px;font-size:13px;">{_type_boxes}</div>
+                </div>
+              </div>
+            </div>"""
+        db.close()
+        body = f"""
+        {flash_html()}
+        {indicator}
+        <div class="card">
+          <h3 style="margin-top:0;">✅ Genehmigungen — {_html.escape(team["name"])}</h3>
+          <p class="small" style="color:var(--mu);">
+            Lege fest, wer Anträge genehmigen darf, wer wessen Anträge genehmigt und
+            welche Abwesenheitsarten zur Genehmigung vorgelegt werden müssen.
+            Ohne angehakte Abwesenheitsarten ist für das Mitglied nichts genehmigungspflichtig.
+          </p>
+          <form method="post" action="{_wiz_base}&step=4">
+            {rows_a if rows_a else "<p class='small' style='color:var(--mu);'>Keine Mitglieder.</p>"}
+            <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:8px;">
+              <button class="btn primary btn-sm" type="submit">Speichern &amp; weiter →</button>
+              <a class="btn btn-sm" href="{_wiz_base}&step=5">Überspringen</a>
+            </div>
+          </form>
+        </div>
+        """
+        return render_template_string(layout("Team-Wizard – Genehmigungen", body, u, APP_VERSION))
+
+    # ── Schritt 5: Sonderöffnungszeiten + Abschluss ────────────────────────
+    if step == 5:
+        _specials = db.execute(
+            "SELECT * FROM special_opening_hours WHERE team_id=? AND day>=? ORDER BY day",
+            (team_id, _dt.date.today().isoformat())
+        ).fetchall()
+        db.close()
+        sp_rows = "".join(
+            f'<tr><td>{_fmt_date_de(s["day"])}</td><td>{s["time_from"]}–{s["time_to"]}</td>'
+            f'<td>{"Soll angepasst" if s["hours_mode"] == "adjust" else "Soll bleibt (Gleitzeit)"}</td>'
+            f'<td>{s["min_staff"] if s["min_staff"] is not None else "–"} / {s["min_leads"] if s["min_leads"] is not None else "–"}</td>'
+            f'<td class="small">{_html.escape(s["note"] or "")}</td>'
+            f'<td><form method="post" action="/admin/teams/special-hours/{s["id"]}/delete" style="display:inline;">'
+            f'<button class="btn danger btn-sm" type="submit" style="padding:2px 8px;">×</button></form></td></tr>'
+            for s in _specials
+        ) or '<tr><td colspan="6" class="small" style="color:var(--mu);">Keine kommenden Sonderöffnungszeiten.</td></tr>'
+        body = f"""
+        {flash_html()}
+        {indicator}
+        <div class="card">
+          <h3 style="margin-top:0;">🕒 Sonderöffnungszeiten — {_html.escape(team["name"])}</h3>
+          <p class="small" style="color:var(--mu);">
+            Abweichende Öffnungs-/Anwesenheitszeiten für einzelne Tage (z. B. verkürzter
+            Dienstag 8–15 Uhr). Betroffene Mitglieder werden benachrichtigt; je nach Modus
+            wird das Tages-Soll angepasst oder die Differenz läuft über das Gleitzeitkonto.
+          </p>
+          <table style="width:100%;border-collapse:collapse;font-size:13px;margin-bottom:12px;">
+            <thead><tr><th>Datum</th><th>Fenster</th><th>Stunden</th><th>Min. MA/Leiter</th><th>Notiz</th><th></th></tr></thead>
+            <tbody>{sp_rows}</tbody>
+          </table>
+          <div style="display:flex;gap:8px;flex-wrap:wrap;">
+            <a class="btn primary btn-sm" href="/admin/teams/special-hours?team_id={team_id}">+ Sonderöffnungszeit anlegen</a>
+            <a class="btn btn-sm" href="/admin#acc-teams">✔ Wizard abschließen</a>
+          </div>
+        </div>
+        """
+        return render_template_string(layout("Team-Wizard – Sonderzeiten", body, u, APP_VERSION))
+
+    # ── Schritt 1: Team-Einstellungen (Formular) ───────────────────────────
     db.close()
     body = f"""
     {flash_html()}
+    {indicator}
     <div class="card" style="max-width:500px;">
-      <h3 style="margin-top:0;">⚙️ Team-Einstellungswizard — {_html.escape(team["name"])}</h3>
+      <h3 style="margin-top:0;">⚙️ Team-Einstellungen — {_html.escape(team["name"])}</h3>
       <p class="small" style="color:var(--mu);">
-        Passe die Einstellungen für dieses Team an. Es wird kein neues
-        Team angelegt.
+        Grund-Einstellungen des Teams. Danach folgen Mitglieder, Besetzungsplan,
+        Genehmigungen und Sonderöffnungszeiten.
       </p>
-      <form method="post" action="/admin/teams/settings-wizard?team_id={team_id}">
+      <form method="post" action="{_wiz_base}&step=1">
         <div style="margin-bottom:12px;">
           <label style="font-size:12px;color:var(--mu);">Flextag — eigener Name</label><br>
           <input type="text" name="flextag_label" value="{_html.escape(team['flextag_label'] or '')}"
@@ -7458,12 +7730,194 @@ def admin_team_settings_wizard():
                  {"checked" if team["balance_start_self_edit_enabled"] else ""}>
                  Mitarbeiter dürfen eigenen Stundensaldo-Start bearbeiten</label>
         </div>
-        <button class="btn primary" type="submit">Speichern</button>
+        <button class="btn primary" type="submit">Speichern &amp; weiter →</button>
+        <a class="btn" href="{_wiz_base}&step=2">Überspringen</a>
         <a class="btn" href="/admin#acc-teams">Abbrechen</a>
       </form>
     </div>
     """
     return render_template_string(layout("Team-Einstellungswizard", body, u, APP_VERSION))
+
+
+@admin_bp.route("/admin/teams/special-hours", methods=["GET", "POST"])
+@team_admin_required
+def admin_team_special_hours():
+    from app import (bootstrap, flash_html, layout, APP_VERSION, add_flash, _date_input,
+                     _parse_date_input, _fmt_date_de, _send_mail_simple, _send_tg_message,
+                     _is_holiday, app as _flask_app)
+    import datetime as _dt
+    import re as _re2
+    import threading as _th
+    bootstrap()
+    u = current_user()
+
+    team_id = request.args.get("team_id", type=int)
+    if not team_id and u.get("admin_role") == "team_admin":
+        _restriction = u.get("team_restriction") or ""
+        _ids = [x for x in _restriction.split(",") if x.strip().isdigit()]
+        if _ids:
+            team_id = int(_ids[0])
+    if not team_id or not _team_settings_wizard_allowed(u, team_id):
+        abort(403)
+
+    db = connect()
+    team = db.execute("SELECT * FROM teams WHERE id=?", (team_id,)).fetchone()
+    if not team:
+        db.close()
+        abort(404)
+
+    if request.method == "POST":
+        day = _parse_date_input(request.form.get("day") or "")
+        tf = (request.form.get("time_from") or "").strip()
+        tt = (request.form.get("time_to") or "").strip()
+        mode = request.form.get("hours_mode", "adjust")
+        if mode not in ("adjust", "keep"):
+            mode = "adjust"
+        min_staff = (request.form.get("min_staff") or "").strip()
+        min_leads = (request.form.get("min_leads") or "").strip()
+        note = (request.form.get("note") or "").strip()[:200]
+        notify = request.form.get("notify") == "1"
+        _t_re = _re2.compile(r"^\d{2}:\d{2}$")
+        if not day or not _t_re.match(tf) or not _t_re.match(tt) or tt <= tf:
+            add_flash("Bitte gültiges Datum und Zeitfenster (von < bis) angeben.", "error")
+            db.close()
+            return redirect(f"/admin/teams/special-hours?team_id={team_id}")
+        db.execute("""
+            INSERT INTO special_opening_hours
+                (team_id, day, time_from, time_to, hours_mode, min_staff, min_leads, note, created_by)
+            VALUES (?,?,?,?,?,?,?,?,?)
+            ON CONFLICT(team_id, day) DO UPDATE SET
+                time_from=excluded.time_from, time_to=excluded.time_to,
+                hours_mode=excluded.hours_mode, min_staff=excluded.min_staff,
+                min_leads=excluded.min_leads, note=excluded.note
+        """, (team_id, day, tf, tt, mode,
+              int(min_staff) if min_staff.isdigit() else None,
+              int(min_leads) if min_leads.isdigit() else None,
+              note, u["id"]))
+        db.commit()
+        members = db.execute("""
+            SELECT u2.id, u2.email, u2.display_name, u2.username
+            FROM users u2 JOIN user_teams ut ON ut.user_id=u2.id
+            WHERE ut.team_id=? AND u2.is_active=1
+        """, (team_id,)).fetchall()
+        _members_n = [dict(m) for m in members]
+        if notify:
+            db.execute(
+                "UPDATE special_opening_hours SET notified_at=datetime('now') WHERE team_id=? AND day=?",
+                (team_id, day),
+            )
+            db.commit()
+        _is_hol = _is_holiday(day, _members_n[0]["id"] if _members_n else None)
+        db.close()
+
+        if _is_hol:
+            add_flash("Hinweis: Der Tag ist ein Feiertag — das Soll bleibt 0; der Eintrag dient nur Info/Besetzung.", "warning")
+
+        if notify and _members_n:
+            _team_name_n = team["name"]
+            _mode_txt = ("Das Tages-Soll wird auf das Zeitfenster begrenzt."
+                         if mode == "adjust" else
+                         "Das Tages-Soll bleibt unverändert; Differenzen laufen über das Gleitzeitkonto.")
+            _msg = (f"Sonderöffnungszeit im Team {_team_name_n}:\n"
+                    f"Am {_fmt_date_de(day)} gilt {tf}–{tt} Uhr."
+                    + (f" Grund: {note}" if note else "") + f"\n{_mode_txt}")
+
+            def _notify_special_hours():
+                with _flask_app.app_context():
+                    for m in _members_n:
+                        try:
+                            if m.get("email"):
+                                _send_mail_simple(m["email"], f"Sonderöffnungszeit am {_fmt_date_de(day)}", _msg)
+                        except Exception:
+                            pass
+                        try:
+                            _send_tg_message(m["id"], _msg)
+                        except Exception:
+                            pass
+            _th.Thread(target=_notify_special_hours, daemon=True).start()
+            add_flash(f"{len(_members_n)} Mitglied(er) werden benachrichtigt.", "success")
+
+        add_flash(f"Sonderöffnungszeit für {_fmt_date_de(day)} gespeichert.", "success")
+        return redirect(f"/admin/teams/settings-wizard?team_id={team_id}&step=5")
+
+    db.close()
+    _tomorrow = (_dt.date.today() + _dt.timedelta(days=1)).isoformat()
+    body = f"""
+    {flash_html()}
+    <div class="card" style="max-width:560px;">
+      <h3 style="margin-top:0;">🕒 Sonderöffnungszeit — {_html.escape(team["name"])}</h3>
+      <p class="small" style="color:var(--mu);">
+        Beispiel: Dienstags gilt normal 8–13 und 15–18 Uhr, an einem bestimmten Tag
+        ist aber nur 8–15 Uhr geöffnet. Hier legst du Tag, Zeitfenster und fest,
+        was mit den Soll-Stunden passiert. Feiertage haben Vorrang (Soll bleibt 0).
+      </p>
+      <form method="post" action="/admin/teams/special-hours?team_id={team_id}">
+        <div style="margin-bottom:12px;">
+          <label style="font-size:12px;color:var(--mu);">1. Datum</label><br>
+          {_date_input("day", _tomorrow, required=True)}
+        </div>
+        <div style="margin-bottom:12px;display:flex;gap:10px;align-items:flex-end;">
+          <div><label style="font-size:12px;color:var(--mu);">2. Geöffnet von</label><br>
+            <input type="text" class="time-mask" name="time_from" placeholder="08:00" required style="width:90px;"></div>
+          <div><label style="font-size:12px;color:var(--mu);">bis</label><br>
+            <input type="text" class="time-mask" name="time_to" placeholder="15:00" required style="width:90px;"></div>
+        </div>
+        <div style="margin-bottom:12px;">
+          <label style="font-size:12px;color:var(--mu);">3. Was passiert mit den Soll-Stunden?</label><br>
+          <label style="display:flex;gap:8px;align-items:flex-start;margin-top:6px;">
+            <input type="radio" name="hours_mode" value="adjust" checked style="margin-top:3px;width:auto;">
+            <span><b>Soll anpassen</b><br><span class="small" style="color:var(--mu);">
+              Tages-Soll wird auf die Fensterlänge begrenzt — niemandem entstehen Minusstunden.</span></span>
+          </label>
+          <label style="display:flex;gap:8px;align-items:flex-start;margin-top:6px;">
+            <input type="radio" name="hours_mode" value="keep" style="margin-top:3px;width:auto;">
+            <span><b>Soll beibehalten</b><br><span class="small" style="color:var(--mu);">
+              Differenz läuft über das Gleitzeitkonto (weniger Anwesenheit = Minusstunden,
+              oder Ausgleich über Abwesenheiten).</span></span>
+          </label>
+        </div>
+        <div style="margin-bottom:12px;display:flex;gap:10px;align-items:flex-end;">
+          <div><label style="font-size:12px;color:var(--mu);">4. Mind. Mitarbeiter <span style="font-weight:400;">(optional)</span></label><br>
+            <input type="number" name="min_staff" min="0" style="width:90px;"></div>
+          <div><label style="font-size:12px;color:var(--mu);">Mind. Leiter <span style="font-weight:400;">(optional)</span></label><br>
+            <input type="number" name="min_leads" min="0" style="width:90px;"></div>
+        </div>
+        <div style="margin-bottom:12px;">
+          <label style="font-size:12px;color:var(--mu);">Grund / Notiz</label><br>
+          <input type="text" name="note" maxlength="200" style="width:100%;" placeholder="z. B. Inventur, Betriebsausflug">
+        </div>
+        <div style="margin-bottom:14px;">
+          <label><input type="checkbox" name="notify" value="1" checked>
+            Betroffene Mitglieder per E-Mail/Telegram benachrichtigen</label>
+        </div>
+        <button class="btn primary" type="submit">Speichern</button>
+        <a class="btn" href="/admin/teams/settings-wizard?team_id={team_id}&step=5">Abbrechen</a>
+      </form>
+    </div>
+    """
+    return render_template_string(layout("Sonderöffnungszeit", body, u, APP_VERSION))
+
+
+@admin_bp.post("/admin/teams/special-hours/<int:sid>/delete")
+@team_admin_required
+def admin_team_special_hours_delete(sid: int):
+    from app import bootstrap, add_flash
+    bootstrap()
+    u = current_user()
+    db = connect()
+    row = db.execute("SELECT team_id FROM special_opening_hours WHERE id=?", (sid,)).fetchone()
+    if not row:
+        db.close()
+        abort(404)
+    if not _team_settings_wizard_allowed(u, row["team_id"]):
+        db.close()
+        abort(403)
+    db.execute("DELETE FROM special_opening_hours WHERE id=?", (sid,))
+    db.commit()
+    _tid = row["team_id"]
+    db.close()
+    add_flash("Sonderöffnungszeit gelöscht.", "success")
+    return redirect(f"/admin/teams/settings-wizard?team_id={_tid}&step=5")
 
 
 _MONTH_NAMES = ["", "Januar", "Februar", "März", "April", "Mai", "Juni",
