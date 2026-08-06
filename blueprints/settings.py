@@ -92,7 +92,7 @@ def settings_view():
         else:
             mode_txt = mode
 
-        allow_self = int(s.get("allow_self_edit") if s.get("allow_self_edit") is not None else 1)
+        allow_self = _get_user_permission(u["id"], "schedule")
         locked_badge = (
             f"<span class='badge' style='background:#dc2626;color:#fff;margin-left:4px;'>{t('settings.schedule_locked')}</span>"
             if not allow_self else ""
@@ -248,20 +248,7 @@ def settings_view():
     ic_cal_name  = (_ic_row["icloud_calendar_name"] or "")      if _ic_row else ""
     ic_last_sync = (_ic_row["icloud_last_sync"] or "")          if _ic_row else ""
 
-    # allow_self_edit des aktuellen Schemas prüfen
-    _can_self_edit = True
-    try:
-        _ase_db = connect()
-        _ase_row = _ase_db.execute(
-            "SELECT allow_self_edit FROM user_schedules WHERE user_id=? ORDER BY valid_from DESC LIMIT 1",
-            (u["id"],)
-        ).fetchone()
-        _ase_db.close()
-        if _ase_row and int(_ase_row["allow_self_edit"] or 1) == 0:
-            _can_self_edit = False
-    except Exception:
-        pass
-    _can_self_edit = _can_self_edit and _get_user_permission(u["id"], "schedule")
+    _can_self_edit = _get_user_permission(u["id"], "schedule")
 
     # Presets für Settings-Seite laden
     _set_presets_db = connect()
@@ -1155,10 +1142,10 @@ def settings_schedule_edit(sid: int):
 
     db = connect()
     row = db.execute(
-        "SELECT id, allow_self_edit, valid_from FROM user_schedules WHERE id=? AND user_id=?",
+        "SELECT id, valid_from FROM user_schedules WHERE id=? AND user_id=?",
         (sid, u["id"])
     ).fetchone()
-    if not row or int(row["allow_self_edit"] or 1) == 0:
+    if not row:
         db.close()
         add_flash(t("settings.schedule_readonly"), "warning")
         return redirect(url_for("settings.settings_view") + "#acc-zeit")
@@ -1218,14 +1205,6 @@ def settings_schedule_add():
         return redirect(url_for("settings.settings_view") + "#acc-zeit")
 
     db = connect()
-    existing = db.execute(
-        "SELECT allow_self_edit FROM user_schedules WHERE user_id=? ORDER BY valid_from DESC LIMIT 1",
-        (u["id"],)
-    ).fetchone()
-    if existing and int(existing["allow_self_edit"] or 1) == 0:
-        add_flash(t("settings.schedule_readonly"), "warning")
-        db.close()
-        return redirect(url_for("settings.settings_view") + "#acc-zeit")
     sched = _parse_sched_form(request.form, allowed_modes=_get_user_allowed_schedule_modes(u["id"]))
     if not sched["valid_from"]:
         add_flash(t("flash.error.date_format"), "error")
@@ -1716,25 +1695,16 @@ def settings_save():
     from app import (bootstrap, add_flash, layout, flash_html, APP_VERSION, _fmt_date_de,
                       _parse_sched_form, _parse_sched_blocks_from_form,
                       _sched_save_blocks, _sched_save_exceptions_from_form,
-                      _sched_save_to_db, _set_pref_auto_breaks, _get_user_allowed_schedule_modes)
+                      _sched_save_to_db, _set_pref_auto_breaks, _get_user_allowed_schedule_modes,
+                      _get_user_permission)
     bootstrap()
     u = current_user()
 
     _set_pref_auto_breaks(u["id"], 1 if (request.form.get("auto_breaks") or "") == "1" else 0)
 
-    # allow_self_edit check
-    try:
-        _chk_db = connect()
-        _chk_row = _chk_db.execute(
-            "SELECT allow_self_edit FROM user_schedules WHERE user_id=? ORDER BY valid_from DESC LIMIT 1",
-            (u["id"],)
-        ).fetchone()
-        _chk_db.close()
-        if _chk_row and int(_chk_row["allow_self_edit"] or 1) == 0:
-            add_flash(t("settings.schedule_readonly"), "warning")
-            return redirect(url_for("settings.settings_view") + "#acc-zeit")
-    except Exception:
-        pass
+    if not _get_user_permission(u["id"], "schedule"):
+        add_flash(t("settings.schedule_readonly"), "warning")
+        return redirect(url_for("settings.settings_view") + "#acc-zeit")
 
     sched = _parse_sched_form(request.form, allowed_modes=_get_user_allowed_schedule_modes(u["id"]))
     if not sched["valid_from"]:

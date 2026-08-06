@@ -1264,7 +1264,6 @@ def admin_users_edit(user_id: int):
     _rollover_val = str(_ex_row["balance_rollover"] or "manual") if _ex_row else "manual"
     _act_sched_id  = _act_sched["id"]  if _act_sched else None
     _act_sched_vf  = _act_sched["valid_from"] if _act_sched else today_iso
-    _act_allow_self = int(_act_sched["allow_self_edit"] or 1) if _act_sched else 1
 
     # Vacation summary
     _vc = _vacation_calc(user_id, cur_year)
@@ -1573,15 +1572,6 @@ def admin_users_edit(user_id: int):
     <!-- BEREICH 2: Zeitschema -->
     <div class="card" id="schedule">
       <h3 style="margin-top:0;">🕐 {t('admin.acc_schedules')}</h3>
-      <form method="post" action="/admin/users/{user_id}/edit" style="margin-bottom:10px;">
-        <input type="hidden" name="_section" value="allow_self_edit">
-        <label style="font-size:13px;display:flex;align-items:center;gap:6px;cursor:pointer;">
-          <input type="checkbox" name="allow_self_edit" value="1"
-                 {"checked" if _act_allow_self else ""}
-                 onchange="this.form.submit()">
-          {t('admin.schedule_allow_self_edit')}
-        </label>
-      </form>
       {_sched_form_html(
           dict(_act_sched) if _act_sched else _normalize_schedule({}),
           f"/admin/schedule/{user_id}/edit/{_act_sched_id or 'new'}",
@@ -2108,7 +2098,6 @@ def admin_user_schedule(uid: int):
     display = target["display_name"] or target["username"]
 
     if request.method == "POST":
-        allow_self = 1 if request.form.get("allow_self_edit") else 0
         valid_from = (request.form.get("valid_from") or "").strip() or datetime.date.today().isoformat()
         blocks = _parse_sched_blocks_from_form(request.form)
         mask = sum(1 << wd for wd in blocks.keys()) if blocks else 0
@@ -2119,15 +2108,15 @@ def admin_user_schedule(uid: int):
         if existing:
             sched_id = existing["id"]
             db.execute(
-                "UPDATE user_schedules SET valid_from=?, workdays_mask=?, allow_self_edit=? WHERE id=?",
-                (valid_from, mask, allow_self, sched_id)
+                "UPDATE user_schedules SET valid_from=?, workdays_mask=? WHERE id=?",
+                (valid_from, mask, sched_id)
             )
             db.commit()
         else:
             db.execute(
-                "INSERT INTO user_schedules (user_id, valid_from, mode, workdays_mask, weekly_minutes, allow_self_edit) "
-                "VALUES (?, ?, 'daily', ?, 0, ?)",
-                (uid, valid_from, mask, allow_self)
+                "INSERT INTO user_schedules (user_id, valid_from, mode, workdays_mask, weekly_minutes) "
+                "VALUES (?, ?, 'daily', ?, 0)",
+                (uid, valid_from, mask)
             )
             db.commit()
             sched_id = db.execute(
@@ -2148,7 +2137,6 @@ def admin_user_schedule(uid: int):
     ).fetchone()
     sched_id = existing["id"] if existing else None
     sched = _normalize_schedule(dict(existing)) if existing else _normalize_schedule({})
-    allow_self = int(existing["allow_self_edit"] or 1) if existing else 1
     db.close()
 
     blocks_html = _sched_daily_blocks_html(sched_id, "daily")
@@ -2179,12 +2167,6 @@ def admin_user_schedule(uid: int):
           <input type="date" name="valid_from" value="{vf}" required style="margin-top:4px;">
         </div>
         {blocks_html}
-        <div style="margin-top:12px;display:flex;gap:12px;align-items:center;">
-          <label style="display:flex;align-items:center;gap:6px;font-size:13px;">
-            <input type="checkbox" name="allow_self_edit" value="1"{"checked" if allow_self else ""}>
-            {t('admin.schedule_allow_self_edit')}
-          </label>
-        </div>
         <div style="margin-top:16px;display:flex;gap:8px;">
           <button class="btn primary" type="submit">{t('btn.save')}</button>
           <a class="btn" href="/admin/users/{uid}/edit">{t('btn.cancel')}</a>
@@ -2570,7 +2552,6 @@ def admin_schedule_edit(user_id: int, schedule_id: str):
     back = f"/admin/users/{user_id}/edit"
 
     sid_val = None if is_new else (int(schedule_id) if schedule_id != "new" else None)
-    allow_edit = int(sched.get("allow_self_edit") or 1)
     vf = sched.get("valid_from") or datetime.date.today().isoformat()
 
     body = f"""
@@ -2588,13 +2569,6 @@ def admin_schedule_edit(user_id: int, schedule_id: str):
                  style="margin-left:8px;font-size:13px;padding:4px 8px;border-radius:4px;">
         </div>
         {_sched_daily_blocks_html(sid_val, "daily")}
-        <div style="margin-top:12px;padding-top:12px;border-top:1px solid var(--br);">
-          <label style="display:flex;align-items:center;gap:8px;font-size:13px;cursor:pointer;">
-            <input type="checkbox" name="allow_self_edit" value="1"
-                   {"checked" if allow_edit else ""}>
-            {t('admin.schedule_allow_self_edit')}
-          </label>
-        </div>
         <div style="margin-top:16px;display:flex;gap:8px;">
           <button class="btn primary" type="submit">{t('btn.save')}</button>
           <a class="btn" href="{back}">{t('btn.cancel')}</a>
@@ -2617,7 +2591,6 @@ def admin_schedule_edit_post(user_id: int, schedule_id: str):
         abort(404)
 
     valid_from = (request.form.get("valid_from") or "").strip() or datetime.date.today().isoformat()
-    allow_self = 1 if request.form.get("allow_self_edit") else 0
     blocks = _parse_sched_blocks_from_form(request.form)
     mask = sum(1 << wd for wd in blocks.keys()) if blocks else 0
 
@@ -2626,8 +2599,8 @@ def admin_schedule_edit_post(user_id: int, schedule_id: str):
         try:
             sid = int(schedule_id)
             db.execute(
-                "UPDATE user_schedules SET valid_from=?, workdays_mask=?, allow_self_edit=? WHERE id=? AND user_id=?",
-                (valid_from, mask, allow_self, sid, user_id)
+                "UPDATE user_schedules SET valid_from=?, workdays_mask=? WHERE id=? AND user_id=?",
+                (valid_from, mask, sid, user_id)
             )
             db.commit()
         except (ValueError, Exception):
@@ -2636,9 +2609,9 @@ def admin_schedule_edit_post(user_id: int, schedule_id: str):
             return redirect(f"/admin/schedule/{user_id}/edit/{schedule_id}")
     else:
         db.execute(
-            "INSERT INTO user_schedules (user_id, valid_from, mode, workdays_mask, weekly_minutes, allow_self_edit) "
-            "VALUES (?, ?, 'daily', ?, 0, ?)",
-            (user_id, valid_from, mask, allow_self)
+            "INSERT INTO user_schedules (user_id, valid_from, mode, workdays_mask, weekly_minutes) "
+            "VALUES (?, ?, 'daily', ?, 0)",
+            (user_id, valid_from, mask)
         )
         db.commit()
         sid = db.execute(
