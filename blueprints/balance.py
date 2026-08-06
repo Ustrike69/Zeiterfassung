@@ -155,7 +155,9 @@ def balance_view():
         while _cur <= _d1:
             _iso = _cur.isoformat()
             if display_start <= _iso <= display_end:
-                _day_status.setdefault(_iso, []).append((_ab["type_name"], _ab["type_color"] or "#6c757d"))
+                from app import _absence_type_display_name
+                _display_type_name = _absence_type_display_name(_ab["type_name"], u["id"])
+                _day_status.setdefault(_iso, []).append((_display_type_name, _ab["type_color"] or "#6c757d"))
             _cur += datetime.timedelta(days=1)
     # Sonderschichten (staffing_overrides) für diesen User
     if _feature_enabled("staffing"):
@@ -298,10 +300,12 @@ def balance_view():
                 f"{_label}</span> "
             )
         if r.get("flextag_min"):
+            from app import _absence_type_display_name
+            _flextag_lbl = _absence_type_display_name("Flextag", u["id"])
             _status_html += (
                 f"<span style='font-size:10px;padding:1px 5px;border-radius:4px;"
                 f"background:rgba(37,99,235,.1);color:var(--ac);white-space:nowrap;'>"
-                f"Flextag&nbsp;−{_fmt_minutes(r['flextag_min'])}</span>"
+                f"{_html.escape(_flextag_lbl)}&nbsp;−{_fmt_minutes(r['flextag_min'])}</span>"
             )
         if _deviation_mode_bv and not _blocks_d and r["actual"] > 0:
             _status_html += (

@@ -994,7 +994,9 @@ def index():
             *([( t("absence_summary.planned"), planned_verdi)] if planned_verdi else []),
         ])
     if past_flextag or planned_flextag:
-        ab_cells += _ab_cell(t("absence_type.flextag"), [
+        from app import _absence_type_display_name
+        _flextag_card_lbl = _absence_type_display_name("Flextag", u["id"])
+        ab_cells += _ab_cell(_flextag_card_lbl, [
             *([( t("absence_summary.taken"), past_flextag)] if past_flextag else []),
             *([("Geplant", planned_flextag)] if planned_flextag else []),
         ])
