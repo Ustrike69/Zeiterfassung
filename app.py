@@ -38,7 +38,7 @@ from blueprints.my_schedule import my_schedule_bp
 from blueprints.ai_assistant import ai_assistant_bp
 
 
-APP_VERSION = "v3.0.25.dev10"
+APP_VERSION = "v3.0.25.dev11"
 
 IS_DEV = os.environ.get("ZEITERFASSUNG_DEV_MODE") == "1"
 if IS_DEV:
@@ -2608,8 +2608,8 @@ def _sched_daily_blocks_html(sched_id, mode: str,
     function sdbCalcWeeklyTotal() {{
       let totalMin = 0;
       document.querySelectorAll('.sdb-row').forEach(function(row) {{
-        const inputs = row.querySelectorAll('input[type="time"]');
-        if (inputs.length === 2 && inputs[0].value && inputs[1].value) {{
+        const inputs = row.querySelectorAll('input.time-mask');
+        if (inputs.length === 2 && /^\\d{{2}}:\\d{{2}}$/.test(inputs[0].value) && /^\\d{{2}}:\\d{{2}}$/.test(inputs[1].value)) {{
           const [fh, fm] = inputs[0].value.split(':').map(Number);
           const [th, tm] = inputs[1].value.split(':').map(Number);
           let diff = (th * 60 + tm) - (fh * 60 + fm);
@@ -2624,7 +2624,7 @@ def _sched_daily_blocks_html(sched_id, mode: str,
     document.addEventListener('DOMContentLoaded', function() {{
       sdbCalcWeeklyTotal();
       document.body.addEventListener('input', function(e) {{
-        if (e.target.matches('.sdb-row input[type="time"]')) sdbCalcWeeklyTotal();
+        if (e.target.matches('.sdb-row input.time-mask')) sdbCalcWeeklyTotal();
       }});
       document.body.addEventListener('click', function(e) {{
         // Nach Hinzufügen/Entfernen eines Blocks neu berechnen (kurze Verzögerung
