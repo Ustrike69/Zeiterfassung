@@ -6627,13 +6627,16 @@ def admin_teams():
                 default_language = None
             fixed_schedule_only = request.form.get("fixed_schedule_only") == "1"
             allowed_schedule_modes = "daily" if fixed_schedule_only else None
+            schedule_self_edit_enabled = 1 if request.form.get("schedule_self_edit_enabled") == "1" else 0
             db.execute(
                 """UPDATE teams SET flextag_label=?, time_tracking_mode=?,
                        business_trips_enabled=?, kontierung_enabled=?,
-                       default_language=?, allowed_schedule_modes=?
+                       default_language=?, allowed_schedule_modes=?,
+                       schedule_self_edit_enabled=?
                    WHERE id=?""",
                 (flextag_label, time_tracking_mode, business_trips_enabled,
-                 kontierung_enabled, default_language, allowed_schedule_modes, tid)
+                 kontierung_enabled, default_language, allowed_schedule_modes,
+                 schedule_self_edit_enabled, tid)
             )
             db.commit()
             add_flash("Team-Einstellungen gespeichert.", "success")
@@ -7089,13 +7092,16 @@ def admin_team_settings_wizard():
             default_language = None
         fixed_schedule_only = request.form.get("fixed_schedule_only") == "1"
         allowed_schedule_modes = "daily" if fixed_schedule_only else None
+        schedule_self_edit_enabled = 1 if request.form.get("schedule_self_edit_enabled") == "1" else 0
         db.execute("""
             UPDATE teams SET flextag_label=?, time_tracking_mode=?,
                    business_trips_enabled=?, kontierung_enabled=?,
-                   default_language=?, allowed_schedule_modes=?
+                   default_language=?, allowed_schedule_modes=?,
+                   schedule_self_edit_enabled=?
             WHERE id=?
         """, (flextag_label, time_tracking_mode, business_trips_enabled,
-              kontierung_enabled, default_language, allowed_schedule_modes, team_id))
+              kontierung_enabled, default_language, allowed_schedule_modes,
+              schedule_self_edit_enabled, team_id))
         db.commit()
         db.close()
         add_flash("Team-Einstellungen gespeichert.", "success")
@@ -7130,6 +7136,11 @@ def admin_team_settings_wizard():
         <div style="margin-bottom:12px;">
           <label><input type="checkbox" name="kontierung_enabled" value="1"
                  {"checked" if team["kontierung_enabled"] else ""}> Kontierung aktiv</label>
+        </div>
+        <div style="margin-bottom:12px;">
+          <label><input type="checkbox" name="schedule_self_edit_enabled" value="1"
+                 {"checked" if team["schedule_self_edit_enabled"] != 0 else ""}>
+                 Mitarbeiter dürfen eigenes Zeitschema bearbeiten</label>
         </div>
         <div style="margin-bottom:16px;">
           <label><input type="checkbox" name="fixed_schedule_only" value="1"

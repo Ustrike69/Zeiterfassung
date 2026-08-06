@@ -125,31 +125,41 @@ def settings_view():
         edit_btn = ""
         del_btn = ""
         if sid and allow_self:
-            if mode == "daily":
-                edit_btn = (
-                    f"<button class='btn btn-sm' type='button' "
-                    f"onclick=\"var el=document.getElementById('edit-sched-{sid}');"
-                    f"el.style.display=el.style.display==='none'?'block':'none';\">"
-                    f"{t('btn.edit')}</button> "
-                )
-                _edit_forms += f"""
-                <div id="edit-sched-{sid}" style="display:none;margin-top:8px;padding:12px;
-                     border:1px solid var(--br);border-radius:8px;background:var(--ca);">
-                  <b style="font-size:13px;">{t('settings.sched_add_new')} – {_fmt_date_de(valid_from) if valid_from else valid_from}</b>
-                  <form method="post" action="/settings/schedule/{sid}/edit" style="margin-top:10px;">
-                    <div style="margin-bottom:8px;">
-                      <label style="font-size:12px;color:var(--mu);">{t('settings.schedule_valid')}</label>
-                      <input type="date" name="valid_from" value="{valid_from}"
-                             style="margin-left:8px;font-size:13px;padding:4px 8px;border-radius:4px;">
-                    </div>
-                    {_sched_daily_blocks_html(sid, "daily")}
-                    <div style="margin-top:12px;display:flex;gap:8px;">
-                      <button class="btn primary btn-sm" type="submit">{t('btn.save')}</button>
-                      <button class="btn btn-sm" type="button"
-                              onclick="document.getElementById('edit-sched-{sid}').style.display='none';">{t('btn.cancel')}</button>
-                    </div>
-                  </form>
-                </div>"""
+            edit_btn = (
+                f"<button class='btn btn-sm' type='button' "
+                f"onclick=\"var el=document.getElementById('edit-sched-{sid}');"
+                f"el.style.display=el.style.display==='none'?'block':'none';\">"
+                f"{t('btn.edit')}</button> "
+            )
+            _edit_sched_dict = {
+                "mode": mode, "valid_from": valid_from,
+                "weekly_minutes": s["weekly_minutes"] if "weekly_minutes" in s else 0,
+                "mon_minutes": s["mon_minutes"] if "mon_minutes" in s else 0,
+                "tue_minutes": s["tue_minutes"] if "tue_minutes" in s else 0,
+                "wed_minutes": s["wed_minutes"] if "wed_minutes" in s else 0,
+                "thu_minutes": s["thu_minutes"] if "thu_minutes" in s else 0,
+                "fri_minutes": s["fri_minutes"] if "fri_minutes" in s else 0,
+                "sat_minutes": s["sat_minutes"] if "sat_minutes" in s else 0,
+                "sun_minutes": s["sun_minutes"] if "sun_minutes" in s else 0,
+                "id": sid,
+            }
+            _edit_forms += f"""
+            <div id="edit-sched-{sid}" style="display:none;margin-top:8px;padding:12px;
+                 border:1px solid var(--br);border-radius:8px;background:var(--ca);">
+              <b style="font-size:13px;">{t('btn.edit')} – {_fmt_date_de(valid_from) if valid_from else valid_from}</b>
+              <div style="margin-top:10px;">
+                {_sched_form_html(
+                    _edit_sched_dict,
+                    f"/settings/schedule/{sid}/edit",
+                    url_for("settings.settings_view") + "#acc-zeit",
+                    show_auto_breaks=False,
+                    allowed_modes=_get_user_allowed_schedule_modes(u["id"]),
+                    sched_id=sid
+                )}
+              </div>
+              <button class="btn btn-sm" type="button" style="margin-top:8px;"
+                      onclick="document.getElementById('edit-sched-{sid}').style.display='none';">{t('btn.cancel')}</button>
+            </div>"""
             del_btn = (f"<form method='post' action='/settings/schedule/{sid}/delete' style='display:contents;'"
                        f" onsubmit=\"return confirm('Zeitschema ab {_fmt_date_de(valid_from) if valid_from else valid_from} löschen?');\">"
                        f"<button class='btn danger btn-sm'>Löschen</button></form>")
@@ -249,6 +259,7 @@ def settings_view():
             _can_self_edit = False
     except Exception:
         pass
+    _can_self_edit = _can_self_edit and _get_user_team_settings(u["id"]).get("schedule_self_edit_enabled", True)
 
     # Presets für Settings-Seite laden
     _set_presets_db = connect()
@@ -1122,31 +1133,61 @@ def settings_reminder_save():
 @settings_bp.post("/settings/schedule/<int:sid>/edit")
 @login_required
 def settings_schedule_edit(sid: int):
-    import datetime
-    from app import (bootstrap, add_flash, _parse_sched_blocks_from_form,
-                      _sched_save_blocks, _sched_save_exceptions_from_form)
+    from app import (bootstrap, add_flash, _parse_sched_form, _parse_sched_blocks_from_form,
+                      _sched_save_blocks, _sched_save_exceptions_from_form,
+                      _get_user_allowed_schedule_modes, _get_user_team_settings)
     bootstrap()
     u = current_user()
+
+    _team_settings_se = _get_user_team_settings(u["id"])
+    if not _team_settings_se.get("schedule_self_edit_enabled", True):
+        add_flash(t("settings.schedule_readonly"), "warning")
+        return redirect(url_for("settings.settings_view") + "#acc-zeit")
+
     db = connect()
     row = db.execute(
-        "SELECT id, allow_self_edit FROM user_schedules WHERE id=? AND user_id=?",
+        "SELECT id, allow_self_edit, valid_from FROM user_schedules WHERE id=? AND user_id=?",
         (sid, u["id"])
     ).fetchone()
     if not row or int(row["allow_self_edit"] or 1) == 0:
         db.close()
         add_flash(t("settings.schedule_readonly"), "warning")
         return redirect(url_for("settings.settings_view") + "#acc-zeit")
-    valid_from = (request.form.get("valid_from") or "").strip() or datetime.date.today().isoformat()
-    blocks = _parse_sched_blocks_from_form(request.form)
-    mask = sum(1 << wd for wd in blocks.keys()) if blocks else 0
-    db.execute(
-        "UPDATE user_schedules SET valid_from=?, workdays_mask=? WHERE id=? AND user_id=?",
-        (valid_from, mask, sid, u["id"])
-    )
-    db.commit()
-    _sched_save_blocks(sid, blocks)
-    _sched_save_exceptions_from_form(sid, request.form)
     db.close()
+
+    sched = _parse_sched_form(request.form, allowed_modes=_get_user_allowed_schedule_modes(u["id"]))
+    if not sched["valid_from"]:
+        add_flash(t("flash.error.date_format"), "error")
+        return redirect(url_for("settings.settings_view") + "#acc-zeit")
+
+    # Bestehenden Datensatz aktualisieren statt einen neuen anzulegen —
+    # falls sich valid_from geändert hat, alten Eintrag zuerst entfernen
+    db2 = connect()
+    old_valid_from = row["valid_from"]
+    if sched["valid_from"] != old_valid_from:
+        db2.execute("DELETE FROM user_schedules WHERE id=?", (sid,))
+        db2.commit()
+    else:
+        cols = [r["name"] for r in db2.execute("PRAGMA table_info(user_schedules)").fetchall()]
+        update_fields = {k: v for k, v in sched.items() if k in cols}
+        set_clause = ", ".join(f"{k}=?" for k in update_fields.keys())
+        db2.execute(
+            f"UPDATE user_schedules SET {set_clause} WHERE id=? AND user_id=?",
+            list(update_fields.values()) + [sid, u["id"]]
+        )
+        db2.commit()
+    db2.close()
+
+    if sched["valid_from"] != old_valid_from:
+        from app import _sched_save_to_db
+        sid = _sched_save_to_db(u["id"], sched)
+
+    if sched["mode"] == "daily" or request.form.get("use_daily_blocks"):
+        blocks = _parse_sched_blocks_from_form(request.form)
+        _sched_save_blocks(sid, blocks)
+        if sched["mode"] == "daily":
+            _sched_save_exceptions_from_form(sid, request.form)
+
     add_flash(t("success.schedule_saved"), "success")
     return redirect(url_for("settings.settings_view") + "#acc-zeit")
 
@@ -1158,9 +1199,16 @@ def settings_schedule_edit(sid: int):
 def settings_schedule_add():
     from app import (bootstrap, add_flash, _parse_sched_form, _parse_sched_blocks_from_form,
                       _sched_save_blocks, _sched_save_exceptions_from_form,
-                      _sched_save_to_db, _set_pref_auto_breaks, _get_user_allowed_schedule_modes)
+                      _sched_save_to_db, _set_pref_auto_breaks, _get_user_allowed_schedule_modes,
+                      _get_user_team_settings)
     bootstrap()
     u = current_user()
+
+    _team_settings_sa = _get_user_team_settings(u["id"])
+    if not _team_settings_sa.get("schedule_self_edit_enabled", True):
+        add_flash(t("settings.schedule_readonly"), "warning")
+        return redirect(url_for("settings.settings_view") + "#acc-zeit")
+
     db = connect()
     existing = db.execute(
         "SELECT allow_self_edit FROM user_schedules WHERE user_id=? ORDER BY valid_from DESC LIMIT 1",

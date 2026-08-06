@@ -38,7 +38,7 @@ from blueprints.my_schedule import my_schedule_bp
 from blueprints.ai_assistant import ai_assistant_bp
 
 
-APP_VERSION = "v3.0.25.dev1"
+APP_VERSION = "v3.0.25.dev2"
 
 IS_DEV = os.environ.get("ZEITERFASSUNG_DEV_MODE") == "1"
 if IS_DEV:
@@ -2503,9 +2503,9 @@ def _sched_daily_blocks_html(sched_id, mode: str,
         for tf, tt in existing.get(wd, []):
             blk_html += (
                 f'<div class="sdb-row" style="display:flex;align-items:center;gap:6px;margin-bottom:4px;">'
-                f'<input type="time" name="block_{wd}_from[]" value="{tf}" step="900" style="width:100px;{_inp}">'
+                f'<input type="time" name="block_{wd}_from[]" value="{tf}" step="60" style="width:100px;{_inp}">'
                 f'<span>–</span>'
-                f'<input type="time" name="block_{wd}_to[]" value="{tt}" step="900" style="width:100px;{_inp}">'
+                f'<input type="time" name="block_{wd}_to[]" value="{tt}" step="60" style="width:100px;{_inp}">'
                 f'<button type="button" onclick="this.parentElement.remove()" '
                 f'style="background:none;border:none;color:#dc2626;cursor:pointer;font-size:16px;padding:0 4px;">×</button>'
                 f'</div>'
@@ -2522,9 +2522,9 @@ def _sched_daily_blocks_html(sched_id, mode: str,
                 f'<div style="display:flex;gap:6px;align-items:center;margin-top:4px;flex-wrap:wrap;">'
                 f'<span style="font-size:12px;color:var(--mu);">{_exc_label}:</span> '
                 f'{week_checks}'
-                f'<input type="time" name="exc_{wd}_from[]" value="{etf}" step="900" style="font-size:13px;{_inp}">'
+                f'<input type="time" name="exc_{wd}_from[]" value="{etf}" step="60" style="font-size:13px;{_inp}">'
                 f'<span>–</span>'
-                f'<input type="time" name="exc_{wd}_to[]" value="{ett}" step="900" style="font-size:13px;{_inp}">'
+                f'<input type="time" name="exc_{wd}_to[]" value="{ett}" step="60" style="font-size:13px;{_inp}">'
                 f'<button type="button" onclick="this.parentElement.remove()" '
                 f'style="color:#dc2626;background:none;border:none;cursor:pointer;">×</button>'
                 f'</div>'
@@ -2611,9 +2611,9 @@ def _sched_daily_blocks_html(sched_id, mode: str,
           d.className='sdb-row';
           d.style.cssText='display:flex;align-items:center;gap:6px;margin-bottom:4px;';
           var si='width:100px;background:var(--surface);color:var(--fg);border:1px solid var(--br);border-radius:4px;padding:4px 6px;';
-          d.innerHTML='<input type="time" name="block_'+wd+'_from[]" step="900" style="'+si+'">'
+          d.innerHTML='<input type="time" name="block_'+wd+'_from[]" step="60" style="'+si+'">'
             +'<span>–</span>'
-            +'<input type="time" name="block_'+wd+'_to[]" step="900" style="'+si+'">'
+            +'<input type="time" name="block_'+wd+'_to[]" step="60" style="'+si+'">'
             +'<button type="button" onclick="this.parentElement.remove()" '
             +'style="background:none;border:none;color:#dc2626;cursor:pointer;font-size:16px;padding:0 4px;">×</button>';
           c.appendChild(d);
@@ -2628,9 +2628,9 @@ def _sched_daily_blocks_html(sched_id, mode: str,
             +'<label><input type="checkbox" name="exc_'+wd+'_weeks[]" value="3"> 3.</label> '
             +'<label><input type="checkbox" name="exc_'+wd+'_weeks[]" value="4"> 4.</label> '
             +'<label><input type="checkbox" name="exc_'+wd+'_weeks[]" value="5"> 5.</label> '
-            +'<input type="time" name="exc_'+wd+'_from[]" step="900" style="font-size:13px;background:var(--surface);color:var(--fg);border:1px solid var(--br);border-radius:4px;padding:4px 6px;"> '
+            +'<input type="time" name="exc_'+wd+'_from[]" step="60" style="font-size:13px;background:var(--surface);color:var(--fg);border:1px solid var(--br);border-radius:4px;padding:4px 6px;"> '
             +'<span>–</span> '
-            +'<input type="time" name="exc_'+wd+'_to[]" step="900" style="font-size:13px;background:var(--surface);color:var(--fg);border:1px solid var(--br);border-radius:4px;padding:4px 6px;"> '
+            +'<input type="time" name="exc_'+wd+'_to[]" step="60" style="font-size:13px;background:var(--surface);color:var(--fg);border:1px solid var(--br);border-radius:4px;padding:4px 6px;"> '
             +'<button type="button" onclick="this.parentElement.remove()" '
             +'style="color:#dc2626;background:none;border:none;cursor:pointer;">×</button>';
           container.appendChild(div);
@@ -6507,6 +6507,11 @@ def _render_admin_teams_inline(teams, all_users, team_members, team_leads=None, 
                            {"checked" if tm["kontierung_enabled"] else ""}> Kontierung aktiv</label>
                   </div>
                   <div style="margin-bottom:8px;">
+                    <label><input type="checkbox" name="schedule_self_edit_enabled" value="1"
+                           {"checked" if tm["schedule_self_edit_enabled"] != 0 else ""}>
+                           Mitarbeiter dürfen eigenes Zeitschema bearbeiten</label>
+                  </div>
+                  <div style="margin-bottom:8px;">
                     <label><input type="checkbox" name="fixed_schedule_only" value="1"
                            {"checked" if tm["allowed_schedule_modes"] == "daily" else ""}>
                            Zeitschema für alle Mitarbeiter auf feste Blöcke festlegen</label>
@@ -7647,7 +7652,7 @@ def _get_user_team_settings(user_id: int) -> dict:
         rows = db.execute("""
             SELECT t.flextag_label, t.time_tracking_mode,
                    t.business_trips_enabled, t.kontierung_enabled,
-                   t.default_language
+                   t.default_language, t.schedule_self_edit_enabled
             FROM teams t JOIN user_teams ut ON ut.team_id=t.id
             WHERE ut.user_id=?
         """, (user_id,)).fetchall()
@@ -7657,7 +7662,7 @@ def _get_user_team_settings(user_id: int) -> dict:
         return {
             "flextag_label": None, "time_tracking_mode": "daily",
             "business_trips_enabled": True, "kontierung_enabled": True,
-            "default_language": None,
+            "default_language": None, "schedule_self_edit_enabled": True,
         }
     flextag_label = next((r["flextag_label"] for r in rows if r["flextag_label"]), None)
     modes = {r["time_tracking_mode"] or "daily" for r in rows}
@@ -7665,12 +7670,17 @@ def _get_user_team_settings(user_id: int) -> dict:
     business_trips_enabled = all(r["business_trips_enabled"] for r in rows)
     kontierung_enabled = all(r["kontierung_enabled"] for r in rows)
     default_language = next((r["default_language"] for r in rows if r["default_language"]), None)
+    schedule_self_edit_enabled = all(
+        r["schedule_self_edit_enabled"] if r["schedule_self_edit_enabled"] is not None else 1
+        for r in rows
+    )
     return {
         "flextag_label": flextag_label,
         "time_tracking_mode": time_tracking_mode,
         "business_trips_enabled": business_trips_enabled,
         "kontierung_enabled": kontierung_enabled,
         "default_language": default_language,
+        "schedule_self_edit_enabled": schedule_self_edit_enabled,
     }
 
 
