@@ -11,13 +11,15 @@ balance_bp = Blueprint("balance", __name__)
 @balance_bp.get("/balance")
 @login_required
 def balance_view():
-    from app import bootstrap, flash_html, layout, APP_VERSION, _actual_minutes_for_day, _expected_minutes_for_day, _iter_days, _get_start_balance_minutes, _fetch_flextag_ranges, _is_flextag, _scheduled_minutes_ignoring_absence, _get_tracking_start, _fmt_minutes_signed, _balance_color, _fmt_minutes, _fmt_date_de, _get_user_holiday_region, _feature_enabled, _render_absence_summary_card, _days_with_any_entry, _t_month
+    from app import bootstrap, flash_html, layout, APP_VERSION, _actual_minutes_for_day, _expected_minutes_for_day, _iter_days, _get_start_balance_minutes, _fetch_flextag_ranges, _is_flextag, _scheduled_minutes_ignoring_absence, _get_tracking_start, _fmt_minutes_signed, _balance_color, _fmt_minutes, _fmt_date_de, _get_user_holiday_region, _feature_enabled, _render_absence_summary_card, _days_with_any_entry, _t_month, _get_user_team_settings
     import datetime, calendar, html as _html
     bootstrap()
     u = current_user()
     if u and u.get("admin_only"):
         return redirect("/admin")
     today = datetime.date.today()
+    _team_settings_bv = _get_user_team_settings(u["id"])
+    _deviation_mode_bv = _team_settings_bv["time_tracking_mode"] == "deviation"
 
     try:
         sel_year = int(request.args.get("y") or today.year)
@@ -300,6 +302,10 @@ def balance_view():
                 f"<span style='font-size:10px;padding:1px 5px;border-radius:4px;"
                 f"background:rgba(37,99,235,.1);color:var(--ac);white-space:nowrap;'>"
                 f"Flextag&nbsp;−{_fmt_minutes(r['flextag_min'])}</span>"
+            )
+        if _deviation_mode_bv and not _blocks_d and r["actual"] > 0:
+            _status_html += (
+                '<span class="small" style="color:var(--mu);">auto</span>'
             )
 
         # Row base style

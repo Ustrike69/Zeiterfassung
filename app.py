@@ -38,7 +38,7 @@ from blueprints.my_schedule import my_schedule_bp
 from blueprints.ai_assistant import ai_assistant_bp
 
 
-APP_VERSION = "v3.0.25.dev5"
+APP_VERSION = "v3.0.25.dev6"
 
 IS_DEV = os.environ.get("ZEITERFASSUNG_DEV_MODE") == "1"
 if IS_DEV:
@@ -318,6 +318,26 @@ def _slot_applies_on_date(slot, iso_date: str,
 
 
 _WD_DE = ["Montag", "Dienstag", "Mittwoch", "Donnerstag", "Freitag", "Samstag", "Sonntag"]
+
+
+def _log_time_block_change(block_id, user_id, day, action, time_in, time_out, break_minutes, acting_user):
+    """Protokolliert eine Zeitblock-Änderung. acting_user ist IMMER der
+    tatsächlich handelnde Account — bei Impersonation der Admin, nicht
+    der impersonierte User."""
+    real_actor_id = session.get("impersonator_id") or acting_user["id"]
+    via_impersonation = 1 if session.get("impersonator_id") else 0
+    db = connect()
+    try:
+        db.execute("""
+            INSERT INTO time_block_history
+            (block_id, user_id, day, action, time_in, time_out, break_minutes,
+             acted_by_user_id, acted_via_impersonation)
+            VALUES (?,?,?,?,?,?,?,?,?)
+        """, (block_id, user_id, day, action, time_in, time_out, break_minutes,
+              real_actor_id, via_impersonation))
+        db.commit()
+    finally:
+        db.close()
 
 
 def _get_day_blocks(user_id: int, iso_date: str) -> list:
@@ -851,6 +871,22 @@ def _ensure_user_schedules_schema() -> None:
         time_to TEXT NOT NULL
     )""")
     cur.execute("CREATE INDEX IF NOT EXISTS idx_schedule_exceptions_schedule ON schedule_exceptions(schedule_id)")
+
+    # v3.0.25.dev6 – Bearbeitungs-Historie für Zeitblöcke
+    cur.execute("""CREATE TABLE IF NOT EXISTS time_block_history (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        block_id INTEGER,
+        user_id INTEGER NOT NULL,
+        day TEXT NOT NULL,
+        action TEXT NOT NULL,
+        time_in TEXT,
+        time_out TEXT,
+        break_minutes INTEGER,
+        acted_by_user_id INTEGER NOT NULL,
+        acted_via_impersonation INTEGER NOT NULL DEFAULT 0,
+        created_at TEXT DEFAULT (datetime('now'))
+    )""")
+    cur.execute("CREATE INDEX IF NOT EXISTS idx_tbh_user_day ON time_block_history(user_id, day)")
 
     db.commit()
     db.close()
@@ -6566,6 +6602,10 @@ def _render_admin_teams_inline(teams, all_users, team_members, team_leads=None, 
                       <option value="en"{" selected" if tm["default_language"]=="en" else ""}>English</option>
                     </select>
                   </div>
+                  <div style="margin-bottom:8px;">
+                    <label style="font-size:12px;color:var(--mu);">Standard-Erfassungsbeginn für neue Mitarbeiter</label><br>
+                    {_date_input("default_tracking_start_date", tm["default_tracking_start_date"] or "")}
+                  </div>
                   <button class="btn btn-sm primary" type="submit">{t('btn.save')}</button>
                 </form>
               </details>
@@ -7690,7 +7730,8 @@ def _get_user_team_settings(user_id: int) -> dict:
         rows = db.execute("""
             SELECT t.flextag_label, t.time_tracking_mode,
                    t.business_trips_enabled, t.kontierung_enabled,
-                   t.default_language, t.schedule_self_edit_enabled
+                   t.default_language, t.schedule_self_edit_enabled,
+                   t.default_tracking_start_date
             FROM teams t JOIN user_teams ut ON ut.team_id=t.id
             WHERE ut.user_id=?
         """, (user_id,)).fetchall()
@@ -7701,6 +7742,7 @@ def _get_user_team_settings(user_id: int) -> dict:
             "flextag_label": None, "time_tracking_mode": "daily",
             "business_trips_enabled": True, "kontierung_enabled": True,
             "default_language": None, "schedule_self_edit_enabled": True,
+            "default_tracking_start_date": None,
         }
     flextag_label = next((r["flextag_label"] for r in rows if r["flextag_label"]), None)
     modes = {r["time_tracking_mode"] or "daily" for r in rows}
@@ -7712,6 +7754,8 @@ def _get_user_team_settings(user_id: int) -> dict:
         r["schedule_self_edit_enabled"] if r["schedule_self_edit_enabled"] is not None else 1
         for r in rows
     )
+    _tsd_values = sorted(r["default_tracking_start_date"] for r in rows if r["default_tracking_start_date"])
+    default_tracking_start_date = _tsd_values[0] if _tsd_values else None
     return {
         "flextag_label": flextag_label,
         "time_tracking_mode": time_tracking_mode,
@@ -7719,6 +7763,7 @@ def _get_user_team_settings(user_id: int) -> dict:
         "kontierung_enabled": kontierung_enabled,
         "default_language": default_language,
         "schedule_self_edit_enabled": schedule_self_edit_enabled,
+        "default_tracking_start_date": default_tracking_start_date,
     }
 
 

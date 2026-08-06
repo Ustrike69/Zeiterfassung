@@ -358,7 +358,6 @@ def onboarding():
         """
 
     elif step == 5:
-        tracking_start = u.get("tracking_start_date") or ""
         start_balance_minutes = _get_start_balance_minutes(u["id"])
         start_balance_txt = _fmt_minutes_signed(start_balance_minutes)
         body = f"""
@@ -369,11 +368,6 @@ def onboarding():
           <h3>Schritt 5 – Erfassung ab &amp; Startsaldo</h3>
           <p class="small">Ab wann soll die Zeiterfassung beginnen und welchen Stundensaldo bringst du mit?</p>
           <form method="post" action="/onboarding?step=5" style="display:flex;flex-direction:column;gap:12px;max-width:380px;margin-top:12px;">
-            <div>
-              <label>Erfassung ab <span class="small">(leer = ab Jahresbeginn)</span></label><br>
-              {_date_input("tracking_start_date", tracking_start)}
-              <div class="small" style="color:#777;margin-top:4px;">Ab diesem Datum werden fehlende Einträge und der Saldo berechnet.</div>
-            </div>
             <div>
               <label>Startsaldo Gleitzeit</label><br>
               <input type="text" name="start_balance" value="{start_balance_txt}" placeholder="+00:00" style="width:120px;">
@@ -571,8 +565,6 @@ def onboarding_post():
         return redirect("/onboarding?step=5")
 
     elif step == 5:
-        tracking_start_raw = (request.form.get("tracking_start_date") or "").strip()
-        tracking_start_iso = _parse_date_input(tracking_start_raw) if tracking_start_raw else None
         start_balance_raw = (request.form.get("start_balance") or "").strip()
         try:
             start_minutes = _parse_signed_hhmm_to_minutes(start_balance_raw) if start_balance_raw else 0
@@ -580,14 +572,6 @@ def onboarding_post():
             add_flash(t("flash.error.balance_start_format"), "error")
             return redirect("/onboarding?step=5")
         _set_start_balance_minutes(u["id"], start_minutes)
-        if tracking_start_iso:
-            db = connect()
-            db.execute(
-                "UPDATE users SET tracking_start_date=?, updated_at=datetime('now') WHERE id=?",
-                (tracking_start_iso, u["id"]),
-            )
-            db.commit()
-            db.close()
         return redirect("/onboarding?step=6")
 
     elif step == 6:

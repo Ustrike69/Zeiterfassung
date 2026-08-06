@@ -74,6 +74,15 @@ def day_detail(day: str):
             '</p>'
         )
 
+    _is_auto_day = _deviation_mode and not blocks
+    _auto_hint = ""
+    if _is_auto_day:
+        _auto_hint = (
+            '<div style="padding:8px 12px;background:var(--sf);border:1px solid var(--bd);'
+            'border-radius:6px;font-size:12px;color:var(--mu);margin-bottom:8px;">'
+            'ℹ️ Kein manueller Eintrag — Sollzeit wurde automatisch übernommen.</div>'
+        )
+
     total = 0
     for b in blocks:
         total += (_minutes_from_hhmm(b["time_out"]) - _minutes_from_hhmm(b["time_in"]) - int(b["break_minutes"] or 0))
@@ -150,7 +159,7 @@ def day_detail(day: str):
             f"<div class='day-total'>Gesamt: <b>{_fmt_minutes(total)}</b></div>"
         )
     else:
-        blocks_content = "<div class='day-empty'>Keine Zeitblöcke erfasst.</div>"
+        blocks_content = _auto_hint + "<div class='day-empty'>Keine Zeitblöcke erfasst.</div>"
 
     # Existing absence — compact info
     if abs_row:
@@ -486,7 +495,7 @@ def day_block_add(day: str):
                       _before_start_date, _get_pref_auto_breaks, _get_user_schedule,
                       _has_weekend_exception, _is_day_locked, _is_holiday,
                       _is_weekend, _minutes_from_hhmm, _round_to_15,
-                      _set_weekend_exception, _validate_block)
+                      _set_weekend_exception, _validate_block, _log_time_block_change)
     bootstrap()
     u = current_user()
     # Normalize to YYYY-MM-DD so calendar and DB always match
@@ -546,7 +555,9 @@ def day_block_add(day: str):
         (u["id"], day, time_in, time_out, break_minutes, comment),
     )
     db.commit()
+    _new_block_id = db.execute("SELECT last_insert_rowid()").fetchone()[0]
     db.close()
+    _log_time_block_change(_new_block_id, u["id"], day, "create", time_in, time_out, break_minutes, u)
     add_flash(t("day.saved"), "success")
     return redirect(f"/day/{day}")
 
@@ -665,7 +676,7 @@ def day_block_edit_post(day: str, block_id: int):
                       _before_start_date, _get_pref_auto_breaks, _get_user_schedule,
                       _has_weekend_exception, _is_day_locked, _is_holiday,
                       _is_weekend, _minutes_from_hhmm, _round_to_15,
-                      _set_weekend_exception, _validate_block)
+                      _set_weekend_exception, _validate_block, _log_time_block_change)
     bootstrap()
     u = current_user()
     if not re.match(r"^\d{4}-\d{2}-\d{2}$", day):
@@ -741,6 +752,7 @@ def day_block_edit_post(day: str, block_id: int):
     )
     db.commit()
     db.close()
+    _log_time_block_change(block_id, u["id"], day, "update", time_in, time_out, break_minutes, u)
     add_flash(t("day.updated"), "success")
     return redirect(f"/day/{day}")
 
@@ -750,7 +762,7 @@ def day_block_edit_post(day: str, block_id: int):
 @day_bp.post("/day/<day>/block/delete")
 @login_required
 def day_block_delete(day: str):
-    from app import bootstrap, add_flash, _is_day_locked
+    from app import bootstrap, add_flash, _is_day_locked, _log_time_block_change
     bootstrap()
     u = current_user()
     if _is_day_locked(u["id"], day):
@@ -758,8 +770,17 @@ def day_block_delete(day: str):
         return redirect(f"/day/{day}")
     block_id = int(request.form.get("block_id") or 0)
     db = connect()
+    _old_block = db.execute(
+        "SELECT time_in, time_out, break_minutes FROM time_blocks WHERE id=? AND user_id=?",
+        (block_id, u["id"])
+    ).fetchone()
     db.execute("DELETE FROM time_blocks WHERE id=? AND user_id=?", (block_id, u["id"]))
     db.commit()
     db.close()
+    if _old_block:
+        _log_time_block_change(
+            block_id, u["id"], day, "delete",
+            _old_block["time_in"], _old_block["time_out"], _old_block["break_minutes"], u
+        )
     add_flash(t("day.deleted"), "success")
     return redirect(f"/day/{day}")

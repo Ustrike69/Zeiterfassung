@@ -803,6 +803,7 @@ def init_db():
     # Dienstreisen/Kontierung abschaltbar)
     # v3.0.22.dev1 – Team-Standardsprache
     # v3.0.25.dev2 – Zeitschema-Selbstbearbeitung team-weit steuerbar
+    # v3.0.25.dev6 – Team-Standard-Erfassungsbeginn
     for col, defn in [
         ("flextag_label", "TEXT DEFAULT NULL"),
         ("time_tracking_mode", "TEXT DEFAULT 'daily'"),
@@ -810,6 +811,7 @@ def init_db():
         ("kontierung_enabled", "INTEGER DEFAULT 1"),
         ("default_language", "TEXT DEFAULT NULL"),
         ("schedule_self_edit_enabled", "INTEGER DEFAULT 1"),
+        ("default_tracking_start_date", "TEXT DEFAULT NULL"),
     ]:
         if not _col_exists(db, "teams", col):
             db.execute(f"ALTER TABLE teams ADD COLUMN {col} {defn}")

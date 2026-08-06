@@ -829,6 +829,14 @@ def admin_users_new():
             f'<p class="small" style="color:var(--mu);">Team: <b>{_html.escape(_tname)}</b></p>'
         )
 
+    _prefill_tracking_date = today_iso
+    if _pre_team_id:
+        _tddb = connect()
+        _trow_td = _tddb.execute("SELECT default_tracking_start_date FROM teams WHERE id=?", (_pre_team_id,)).fetchone()
+        _tddb.close()
+        if _trow_td and _trow_td["default_tracking_start_date"]:
+            _prefill_tracking_date = _trow_td["default_tracking_start_date"]
+
     body = f'''
     {flash_html()}
     {FORM_ASSETS_JS}
@@ -843,7 +851,7 @@ def admin_users_new():
         </div>
         <div style="margin-bottom:10px;">
           <label>Erfassung ab <span class="small">(leer = ab Jahresbeginn)</span></label><br>
-          {_date_input("tracking_start_date", today_iso)}
+          {_date_input("tracking_start_date", _prefill_tracking_date)}
         </div>
         {_team_hint}
         {_admin_section}
@@ -1540,6 +1548,14 @@ def admin_users_edit(user_id: int):
         <a class="btn btn-sm" href="/admin/users/{user_id}/presets">{t('btn.edit')}</a>
       </div>
     </div>
+
+    <!-- Zeiterfassungs-Historie -->
+    <div class="card">
+      <div style="display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap;">
+        <h3 style="margin:0;">🕐 Zeiterfassungs-Historie</h3>
+        <a href="/admin/users/{user_id}/time-history" class="btn btn-sm">🕐 Historie</a>
+      </div>
+    </div>
     '''
     return render_template_string(layout(f"{t('admin.title')}: {t('admin.edit_user')}", body, u, APP_VERSION))
 
@@ -2128,6 +2144,59 @@ def admin_user_presets(user_id: int):
       {add_form}
     </div>"""
     return render_template_string(layout(t("settings.presets"), body, u, APP_VERSION))
+
+
+@admin_bp.get("/admin/users/<int:user_id>/time-history")
+@timemanager_required
+def admin_user_time_history(user_id: int):
+    from app import bootstrap, layout, flash_html, APP_VERSION, _fmt_date_de
+    from flask import render_template_string
+    import html as _html
+    bootstrap()
+    u = current_user()
+
+    if is_team_admin(u):
+        from app import _get_visible_user_ids
+        _visible = _get_visible_user_ids(u)
+        if _visible is not None and user_id not in _visible:
+            abort(403)
+
+    db = connect()
+    target = db.execute("SELECT username, display_name FROM users WHERE id=?", (user_id,)).fetchone()
+    rows = db.execute("""
+        SELECT h.*, a.username as actor_username, a.display_name as actor_display_name
+        FROM time_block_history h
+        LEFT JOIN users a ON a.id = h.acted_by_user_id
+        WHERE h.user_id=? ORDER BY h.created_at DESC LIMIT 200
+    """, (user_id,)).fetchall()
+    db.close()
+
+    if not target:
+        abort(404)
+
+    _action_labels = {"create": "➕ Erstellt", "update": "✏️ Geändert", "delete": "🗑️ Gelöscht"}
+    rows_html = "".join(
+        f"<tr><td>{_fmt_date_de(r['day'])}</td>"
+        f"<td>{_action_labels.get(r['action'], r['action'])}</td>"
+        f"<td>{r['time_in'] or '–'}–{r['time_out'] or '–'} ({r['break_minutes'] or 0} Min. Pause)</td>"
+        f"<td>{_html.escape(r['actor_display_name'] or r['actor_username'] or '?')}"
+        f"{' <span class=\"small\" style=\"color:#f59e0b;\">(via Impersonate)</span>' if r['acted_via_impersonation'] else ''}</td>"
+        f"<td class='small' style='color:var(--mu);'>{r['created_at']}</td></tr>"
+        for r in rows
+    ) or "<tr><td colspan='5' style='color:var(--mu);'>Keine Historie vorhanden.</td></tr>"
+
+    name = _html.escape(target["display_name"] or target["username"])
+    body = f"""
+    {flash_html()}
+    <div class="card">
+      <h3 style="margin-top:0;">🕐 Zeiterfassungs-Historie — {name}</h3>
+      <table style="width:100%;border-collapse:collapse;font-size:13px;">
+        <thead><tr><th>Tag</th><th>Aktion</th><th>Zeit</th><th>Erfasst von</th><th>Zeitpunkt</th></tr></thead>
+        <tbody>{rows_html}</tbody>
+      </table>
+    </div>
+    """
+    return render_template_string(layout("Zeiterfassungs-Historie", body, u, APP_VERSION))
 
 
 @admin_bp.get("/admin/users/<int:user_id>/vacation-carryover")
@@ -6583,7 +6652,7 @@ def admin_regional_save():
 @admin_bp.route("/admin/teams", methods=["GET", "POST"])
 @timemanager_required
 def admin_teams():
-    from app import bootstrap, add_flash, layout, _send_mail_simple, _feature_enabled
+    from app import bootstrap, add_flash, layout, _send_mail_simple, _feature_enabled, _parse_date_input
     bootstrap()
     u = current_user()
     db = connect()
@@ -6683,15 +6752,16 @@ def admin_teams():
             fixed_schedule_only = request.form.get("fixed_schedule_only") == "1"
             allowed_schedule_modes = "daily" if fixed_schedule_only else None
             schedule_self_edit_enabled = 1 if request.form.get("schedule_self_edit_enabled") == "1" else 0
+            default_tracking_start_date = _parse_date_input(request.form.get("default_tracking_start_date") or "")
             db.execute(
                 """UPDATE teams SET flextag_label=?, time_tracking_mode=?,
                        business_trips_enabled=?, kontierung_enabled=?,
                        default_language=?, allowed_schedule_modes=?,
-                       schedule_self_edit_enabled=?
+                       schedule_self_edit_enabled=?, default_tracking_start_date=?
                    WHERE id=?""",
                 (flextag_label, time_tracking_mode, business_trips_enabled,
                  kontierung_enabled, default_language, allowed_schedule_modes,
-                 schedule_self_edit_enabled, tid)
+                 schedule_self_edit_enabled, default_tracking_start_date, tid)
             )
             db.commit()
             add_flash("Team-Einstellungen gespeichert.", "success")
@@ -7112,7 +7182,7 @@ def _team_settings_wizard_allowed(u: dict, team_id: int) -> bool:
 @admin_bp.route("/admin/teams/settings-wizard", methods=["GET", "POST"])
 @team_admin_required
 def admin_team_settings_wizard():
-    from app import bootstrap, flash_html, layout, APP_VERSION, add_flash
+    from app import bootstrap, flash_html, layout, APP_VERSION, add_flash, _parse_date_input, _date_input
     bootstrap()
     u = current_user()
 
@@ -7148,15 +7218,16 @@ def admin_team_settings_wizard():
         fixed_schedule_only = request.form.get("fixed_schedule_only") == "1"
         allowed_schedule_modes = "daily" if fixed_schedule_only else None
         schedule_self_edit_enabled = 1 if request.form.get("schedule_self_edit_enabled") == "1" else 0
+        default_tracking_start_date = _parse_date_input(request.form.get("default_tracking_start_date") or "")
         db.execute("""
             UPDATE teams SET flextag_label=?, time_tracking_mode=?,
                    business_trips_enabled=?, kontierung_enabled=?,
                    default_language=?, allowed_schedule_modes=?,
-                   schedule_self_edit_enabled=?
+                   schedule_self_edit_enabled=?, default_tracking_start_date=?
             WHERE id=?
         """, (flextag_label, time_tracking_mode, business_trips_enabled,
               kontierung_enabled, default_language, allowed_schedule_modes,
-              schedule_self_edit_enabled, team_id))
+              schedule_self_edit_enabled, default_tracking_start_date, team_id))
         db.commit()
         db.close()
         add_flash("Team-Einstellungen gespeichert.", "success")
@@ -7213,6 +7284,10 @@ def admin_team_settings_wizard():
             <option value="de"{' selected' if team['default_language']=='de' else ''}>Deutsch</option>
             <option value="en"{' selected' if team['default_language']=='en' else ''}>English</option>
           </select>
+        </div>
+        <div style="margin-bottom:16px;">
+          <label style="font-size:12px;color:var(--mu);">Standard-Erfassungsbeginn für neue Mitarbeiter</label><br>
+          {_date_input("default_tracking_start_date", team["default_tracking_start_date"] or "")}
         </div>
         <button class="btn primary" type="submit">Speichern</button>
         <a class="btn" href="/admin#acc-teams">Abbrechen</a>
