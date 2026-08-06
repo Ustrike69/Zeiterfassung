@@ -38,7 +38,7 @@ from blueprints.my_schedule import my_schedule_bp
 from blueprints.ai_assistant import ai_assistant_bp
 
 
-APP_VERSION = "v3.0.25.dev2"
+APP_VERSION = "v3.0.25.dev3"
 
 IS_DEV = os.environ.get("ZEITERFASSUNG_DEV_MODE") == "1"
 if IS_DEV:
@@ -723,7 +723,7 @@ def layout(title, body, user, version, show_back=True):
 
     _ai_widget = _AI_ASSISTANT_WIDGET if user else ""
 
-    return base_layout(title, MOBILE_ASSETS + body + _ai_widget, user, version,
+    return base_layout(title, MOBILE_ASSETS + _TIME_MASK_JS + body + _ai_widget, user, version,
                        impersonation_banner=banner, show_back=show_back,
                        extra_root_css=extra_root_css,
                        app_label=app_label,
@@ -2398,6 +2398,9 @@ def _sched_save_to_db(user_id: int, sched_dict: dict) -> int:
     return schedule_id
 
 
+_TIME_RE = re.compile(r"^([01]\d|2[0-3]):[0-5]\d$")
+
+
 def _parse_sched_blocks_from_form(form) -> dict[int, list[tuple[str, str]]]:
     """Parse block_{wd}_from[] / block_{wd}_to[] from form. Returns {weekday: [(from, to), ...]}."""
     blocks: dict[int, list] = {}
@@ -2408,7 +2411,7 @@ def _parse_sched_blocks_from_form(form) -> dict[int, list[tuple[str, str]]]:
         for tf, tt in zip(froms, tos):
             tf = (tf or "").strip()
             tt = (tt or "").strip()
-            if tf and tt and tf < tt:
+            if tf and tt and _TIME_RE.match(tf) and _TIME_RE.match(tt) and tf < tt:
                 pairs.append((tf, tt))
         if pairs:
             blocks[wd] = pairs
@@ -2503,9 +2506,9 @@ def _sched_daily_blocks_html(sched_id, mode: str,
         for tf, tt in existing.get(wd, []):
             blk_html += (
                 f'<div class="sdb-row" style="display:flex;align-items:center;gap:6px;margin-bottom:4px;">'
-                f'<input type="time" name="block_{wd}_from[]" value="{tf}" step="60" style="width:100px;{_inp}">'
+                f'<input type="text" class="time-mask" name="block_{wd}_from[]" value="{tf}" style="width:100px;{_inp}">'
                 f'<span>–</span>'
-                f'<input type="time" name="block_{wd}_to[]" value="{tt}" step="60" style="width:100px;{_inp}">'
+                f'<input type="text" class="time-mask" name="block_{wd}_to[]" value="{tt}" style="width:100px;{_inp}">'
                 f'<button type="button" onclick="this.parentElement.remove()" '
                 f'style="background:none;border:none;color:#dc2626;cursor:pointer;font-size:16px;padding:0 4px;">×</button>'
                 f'</div>'
@@ -2522,9 +2525,9 @@ def _sched_daily_blocks_html(sched_id, mode: str,
                 f'<div style="display:flex;gap:6px;align-items:center;margin-top:4px;flex-wrap:wrap;">'
                 f'<span style="font-size:12px;color:var(--mu);">{_exc_label}:</span> '
                 f'{week_checks}'
-                f'<input type="time" name="exc_{wd}_from[]" value="{etf}" step="60" style="font-size:13px;{_inp}">'
+                f'<input type="text" class="time-mask" name="exc_{wd}_from[]" value="{etf}" style="font-size:13px;{_inp}">'
                 f'<span>–</span>'
-                f'<input type="time" name="exc_{wd}_to[]" value="{ett}" step="60" style="font-size:13px;{_inp}">'
+                f'<input type="text" class="time-mask" name="exc_{wd}_to[]" value="{ett}" style="font-size:13px;{_inp}">'
                 f'<button type="button" onclick="this.parentElement.remove()" '
                 f'style="color:#dc2626;background:none;border:none;cursor:pointer;">×</button>'
                 f'</div>'
@@ -2611,12 +2614,13 @@ def _sched_daily_blocks_html(sched_id, mode: str,
           d.className='sdb-row';
           d.style.cssText='display:flex;align-items:center;gap:6px;margin-bottom:4px;';
           var si='width:100px;background:var(--surface);color:var(--fg);border:1px solid var(--br);border-radius:4px;padding:4px 6px;';
-          d.innerHTML='<input type="time" name="block_'+wd+'_from[]" step="60" style="'+si+'">'
+          d.innerHTML='<input type="text" class="time-mask" name="block_'+wd+'_from[]" style="'+si+'">'
             +'<span>–</span>'
-            +'<input type="time" name="block_'+wd+'_to[]" step="60" style="'+si+'">'
+            +'<input type="text" class="time-mask" name="block_'+wd+'_to[]" style="'+si+'">'
             +'<button type="button" onclick="this.parentElement.remove()" '
             +'style="background:none;border:none;color:#dc2626;cursor:pointer;font-size:16px;padding:0 4px;">×</button>';
           c.appendChild(d);
+          _timeMaskAttachAll(d);
         }}
         function addSchedException(wd){{
           var container=document.getElementById('exc-'+wd);
@@ -2628,12 +2632,13 @@ def _sched_daily_blocks_html(sched_id, mode: str,
             +'<label><input type="checkbox" name="exc_'+wd+'_weeks[]" value="3"> 3.</label> '
             +'<label><input type="checkbox" name="exc_'+wd+'_weeks[]" value="4"> 4.</label> '
             +'<label><input type="checkbox" name="exc_'+wd+'_weeks[]" value="5"> 5.</label> '
-            +'<input type="time" name="exc_'+wd+'_from[]" step="60" style="font-size:13px;background:var(--surface);color:var(--fg);border:1px solid var(--br);border-radius:4px;padding:4px 6px;"> '
+            +'<input type="text" class="time-mask" name="exc_'+wd+'_from[]" style="font-size:13px;background:var(--surface);color:var(--fg);border:1px solid var(--br);border-radius:4px;padding:4px 6px;"> '
             +'<span>–</span> '
-            +'<input type="time" name="exc_'+wd+'_to[]" step="60" style="font-size:13px;background:var(--surface);color:var(--fg);border:1px solid var(--br);border-radius:4px;padding:4px 6px;"> '
+            +'<input type="text" class="time-mask" name="exc_'+wd+'_to[]" style="font-size:13px;background:var(--surface);color:var(--fg);border:1px solid var(--br);border-radius:4px;padding:4px 6px;"> '
             +'<button type="button" onclick="this.parentElement.remove()" '
             +'style="color:#dc2626;background:none;border:none;cursor:pointer;">×</button>';
           container.appendChild(div);
+          _timeMaskAttachAll(div);
         }}
         </script>"""
 
@@ -2840,6 +2845,39 @@ def _target_minutes_for_day(iso_day: str, sched: dict) -> int:
         if _is_workday_for_user(day, sched):
             cnt += 1
     return int(round(weekly / cnt)) if cnt else 0
+
+_TIME_MASK_JS = """
+<script>
+function _timeMaskAttach(input) {
+  if (input.dataset.maskAttached) return;
+  input.dataset.maskAttached = '1';
+  input.setAttribute('maxlength', '5');
+  input.setAttribute('placeholder', 'HH:MM');
+  input.setAttribute('inputmode', 'numeric');
+  input.addEventListener('input', function(e) {
+    let digits = input.value.replace(/[^0-9]/g, '').slice(0, 4);
+    let formatted = digits;
+    if (digits.length >= 3) {
+      formatted = digits.slice(0, 2) + ':' + digits.slice(2);
+    }
+    input.value = formatted;
+  });
+  input.addEventListener('blur', function(e) {
+    const v = input.value.trim();
+    const m = v.match(/^([0-9]{1,2}):?([0-9]{2})$/);
+    if (m) {
+      let h = Math.min(23, parseInt(m[1], 10) || 0);
+      let mi = Math.min(59, parseInt(m[2], 10) || 0);
+      input.value = String(h).padStart(2, '0') + ':' + String(mi).padStart(2, '0');
+    }
+  });
+}
+function _timeMaskAttachAll(root) {
+  (root || document).querySelectorAll('input.time-mask').forEach(_timeMaskAttach);
+}
+document.addEventListener('DOMContentLoaded', function() { _timeMaskAttachAll(); });
+</script>
+"""
 
 def _timepicker_datalist(id_name: str = "time_suggestions") -> str:
     # Suggestions 05:00–20:00 in 15-min steps. Input remains freely editable/overwritable.
