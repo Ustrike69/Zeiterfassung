@@ -907,6 +907,15 @@ def admin_users_new():
         if _trow_td and _trow_td["default_tracking_start_date"]:
             _prefill_tracking_date = _trow_td["default_tracking_start_date"]
 
+    # Rücksprung in den Team-Einstellungswizard nach der Anlage
+    _ret_to = request.args.get("return_to", "")
+    _wizard_ret_fields = ""
+    if _ret_to == "wizard" and str(_pre_team_id).isdigit():
+        _wizard_ret_fields = (
+            f'<input type="hidden" name="return_to" value="wizard">'
+            f'<input type="hidden" name="wizard_team_id" value="{_pre_team_id}">'
+        )
+
     _perm_rows_new = "".join(
         f'<div style="margin-bottom:8px;">'
         f'<label style="font-size:12px;color:var(--mu);">{label}</label><br>'
@@ -947,6 +956,7 @@ def admin_users_new():
           {_date_input("tracking_start_date", _prefill_tracking_date)}
         </div>
         {_team_hint}
+        {_wizard_ret_fields}
         {_admin_section}
         <label><input type="checkbox" name="is_active" value="1" checked> aktiv</label><br><br>
         {_perm_section_new}
@@ -1072,6 +1082,10 @@ def admin_users_new_post():
             add_flash(t("flash.success.user_created_noemail").format(password=_html.escape(password)), "success")
     else:
         add_flash(t("flash.success.user_created"), "success")
+    _ret_to = request.form.get("return_to", "")
+    _wiz_tid = request.form.get("wizard_team_id", "")
+    if _ret_to == "wizard" and _wiz_tid.isdigit():
+        return redirect(f"/admin/teams/settings-wizard?team_id={_wiz_tid}&step=2")
     return redirect("/admin#acc-user")
 
 
@@ -2084,9 +2098,14 @@ def admin_users_unlock(user_id: int):
 @admin_bp.route("/admin/user/<int:uid>/schedule", methods=["GET", "POST"])
 @timemanager_required
 def admin_user_schedule(uid: int):
-    from app import bootstrap, add_flash, flash_html, layout, _sched_daily_blocks_html, _normalize_schedule, _parse_sched_blocks_from_form, _sched_save_blocks, _sched_save_exceptions_from_form, APP_VERSION
+    from app import bootstrap, add_flash, flash_html, layout, _sched_daily_blocks_html, _normalize_schedule, _parse_sched_blocks_from_form, _sched_save_blocks, _sched_save_exceptions_from_form, APP_VERSION, _get_user_schedule_for_day, _fmt_date_de
     bootstrap()
     u = current_user()
+    if is_team_admin(u):
+        from app import _get_visible_user_ids
+        _visible = _get_visible_user_ids(u)
+        if _visible is not None and uid not in _visible:
+            abort(403)
     db = connect()
     target = db.execute("SELECT id, username, display_name FROM users WHERE id=?", (uid,)).fetchone()
     if not target:
@@ -2129,18 +2148,81 @@ def admin_user_schedule(uid: int):
         if blocks:
             _sched_save_blocks(sched_id, blocks)
         _sched_save_exceptions_from_form(sched_id, request.form)
+        # Warnung, falls ein anderes Schema (z. B. aus dem Onboarding) das
+        # gespeicherte weiterhin überdeckt (neueres valid_from gewinnt)
+        _active_after = db.execute(
+            "SELECT id, valid_from, mode FROM user_schedules "
+            "WHERE user_id=? AND valid_from <= ? ORDER BY valid_from DESC, id DESC LIMIT 1",
+            (uid, datetime.date.today().isoformat())
+        ).fetchone()
         db.close()
         add_flash(t("success.schedule_saved"), "success")
+        if _active_after and _active_after["id"] != sched_id:
+            add_flash(
+                f"Achtung: Aktiv ist weiterhin das Schema ab {_active_after['valid_from']} "
+                f"(Modus {_active_after['mode']}). Lösche es unten, wenn dieses Tagesblöcke-Schema gelten soll.",
+                "warning",
+            )
         return redirect(f"/admin/user/{uid}/schedule")
 
-    # GET: lade bestehendes daily-Schema
+    # GET: lade bestehendes daily-Schema + ALLE Schemata (Transparenz, welches aktiv ist)
     existing = db.execute(
         "SELECT * FROM user_schedules WHERE user_id=? AND mode='daily' ORDER BY valid_from DESC LIMIT 1",
         (uid,)
     ).fetchone()
     sched_id = existing["id"] if existing else None
     sched = _normalize_schedule(dict(existing)) if existing else _normalize_schedule({})
+    _all_scheds_a = db.execute(
+        "SELECT id, valid_from, mode, weekly_minutes FROM user_schedules "
+        "WHERE user_id=? ORDER BY valid_from DESC, id DESC",
+        (uid,)
+    ).fetchall()
+    _today_iso_a = datetime.date.today().isoformat()
+    _active_row = db.execute(
+        "SELECT id FROM user_schedules WHERE user_id=? AND valid_from <= ? "
+        "ORDER BY valid_from DESC, id DESC LIMIT 1",
+        (uid, _today_iso_a)
+    ).fetchone()
+    _active_id = _active_row["id"] if _active_row else None
     db.close()
+
+    _mode_lbl = {"weekly": "Wochenstunden", "daily_hours": "Sollstunden/Tag", "daily": "Tagesblöcke"}
+    _sched_list_rows = ""
+    for s in _all_scheds_a:
+        _is_act = (s["id"] == _active_id)
+        _badge = ("<span class='badge' style='background:#0a7;color:#fff;'>aktiv</span>" if _is_act
+                  else ("<span class='badge' style='background:#888;color:#fff;'>geplant</span>"
+                        if s["valid_from"] > _today_iso_a else
+                        "<span class='badge' style='background:#ddd;'>Historie</span>"))
+        _wk = f"{(int(s['weekly_minutes'] or 0)/60):g} h/Woche" if s["mode"] == "weekly" and s["weekly_minutes"] else ""
+        _sched_list_rows += (
+            f"<tr><td>{_fmt_date_de(s['valid_from'])}</td>"
+            f"<td>{_mode_lbl.get(s['mode'], s['mode'])} {_wk}</td>"
+            f"<td>{_badge}</td>"
+            f"<td><form method='post' action='/admin/user/{uid}/schedule/{s['id']}/delete' style='display:inline;' "
+            f"onsubmit=\"return confirm('Dieses Zeitschema wirklich löschen?');\">"
+            f"<button class='btn danger btn-sm' type='submit' style='padding:2px 8px;'>×</button></form></td></tr>"
+        )
+    _sched_overview = f"""
+      <div class="card" style="margin-bottom:16px;">
+        <b style="font-size:14px;">Vorhandene Zeitschemata</b>
+        <p class="small" style="color:var(--mu);margin:4px 0 8px;">
+          Es gilt immer das Schema mit dem neuesten „Gültig ab" ≤ heute — unabhängig vom Modus.
+          Überflüssige Schemata (z. B. aus der Erstanmeldung) hier löschen.
+        </p>
+        <table style="width:100%;border-collapse:collapse;font-size:13px;">
+          <thead><tr><th>Gültig ab</th><th>Modus</th><th>Status</th><th></th></tr></thead>
+          <tbody>{_sched_list_rows or "<tr><td colspan='4' class='small' style='color:var(--mu);'>Noch kein Zeitschema.</td></tr>"}</tbody>
+        </table>
+      </div>"""
+    _not_active_warn = ""
+    if sched_id and _active_id and _active_id != sched_id:
+        _not_active_warn = (
+            "<div style='background:#fef3c7;border:1px solid #f59e0b;border-radius:8px;"
+            "padding:8px 12px;margin-bottom:12px;font-size:13px;color:#92400e;'>"
+            "<b>⚠ Dieses Tagesblöcke-Schema ist nicht aktiv.</b> "
+            "Ein anderes Schema hat ein neueres Gültig-ab-Datum – siehe Liste oben.</div>"
+        )
 
     blocks_html = _sched_daily_blocks_html(sched_id, "daily")
     vf = sched.get("valid_from") or datetime.date.today().isoformat()
@@ -2151,6 +2233,8 @@ def admin_user_schedule(uid: int):
         <a href="/admin/users/{uid}/edit" class="btn btn-sm">← {_html.escape(display)}</a>
       </div>
       <h2 style="margin-bottom:1rem;">{t('settings.sched_section')} – {_html.escape(display)}</h2>
+      {_sched_overview}
+      {_not_active_warn}
       <form method="post" action="/admin/user/{uid}/schedule">
         <div style="margin-bottom:12px;">
           <label style="font-size:12px;color:var(--mu);">{t('settings.schedule_valid')}</label><br>
@@ -2164,6 +2248,29 @@ def admin_user_schedule(uid: int):
       </form>
     </div>"""
     return render_template_string(layout(t("settings.sched_section"), body, u, APP_VERSION))
+
+
+@admin_bp.post("/admin/user/<int:uid>/schedule/<int:sid>/delete")
+@timemanager_required
+def admin_user_schedule_delete(uid: int, sid: int):
+    from app import bootstrap, add_flash
+    bootstrap()
+    u = current_user()
+    if is_team_admin(u):
+        from app import _get_visible_user_ids
+        _visible = _get_visible_user_ids(u)
+        if _visible is not None and uid not in _visible:
+            abort(403)
+    db = connect()
+    row = db.execute("SELECT id FROM user_schedules WHERE id=? AND user_id=?", (sid, uid)).fetchone()
+    if not row:
+        db.close()
+        abort(404)
+    db.execute("DELETE FROM user_schedules WHERE id=? AND user_id=?", (sid, uid))
+    db.commit()
+    db.close()
+    add_flash("Zeitschema gelöscht.", "success")
+    return redirect(f"/admin/user/{uid}/schedule")
 
 
 @admin_bp.route("/admin/users/<int:user_id>/presets", methods=["GET", "POST"])
@@ -3064,7 +3171,12 @@ def admin_home():
     _html_ot_defs   = _tab(_render_overtime_defaults_section(), "system") if _is_sysadm else ""
     _html_features  = _tab(_render_features_section(), "system") if _is_sysadm else ""
     _html_schoolhols = _tab(_render_school_holidays_section(), "system") if _is_sysadm else ""
-    _new_user_btn   = f'<button class="btn primary btn-sm" type="button" onclick="toggleNewUser()">{t("admin.new_user_btn")}</button>' if _is_sysadm else ""
+    if _is_sysadm:
+        _new_user_btn = f'<button class="btn primary btn-sm" type="button" onclick="toggleNewUser()">{t("admin.new_user_btn")}</button>'
+    elif u.get("admin_role") == "team_admin":
+        _new_user_btn = f'<a class="btn primary btn-sm" href="/admin/users/new">{t("admin.new_user_btn")}</a>'
+    else:
+        _new_user_btn = ""
 
     # 4-Tab-Struktur
     _tabs = []
@@ -7422,6 +7534,21 @@ def admin_team_settings_wizard():
         add_flash("Mitglied aktualisiert.", "success")
         return redirect(f"{_wiz_base}&step=2")
 
+    if request.method == "POST" and step == 3 and request.form.get("action") == "create_plan":
+        _pname = (request.form.get("name") or "").strip() or f"{team['name']} – Besetzung"
+        _auto = 1 if request.form.get("auto_derive") == "1" else 0
+        _min_s = request.form.get("default_min_staff", "").strip()
+        _req_lead = 1 if request.form.get("require_lead") == "1" else 0
+        db.execute(
+            "INSERT INTO staffing_plans (team_id, name, description, default_min_staff, "
+            "require_lead, auto_derive) VALUES (?,?,?,?,?,?)",
+            (team_id, _pname, "", max(1, int(_min_s)) if _min_s.isdigit() else 2, _req_lead, _auto)
+        )
+        db.commit()
+        db.close()
+        add_flash(f"Besetzungsplan „{_pname}“ angelegt.", "success")
+        return redirect(f"{_wiz_base}&step=3")
+
     if request.method == "POST" and step == 4:
         for m in _members:
             _mid = m["id"]
@@ -7522,7 +7649,7 @@ def admin_team_settings_wizard():
           </p>
           {rows_m}
           <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:12px;">
-            <a class="btn btn-sm" href="/admin/users/new?team_id={team_id}">+ Mitglied anlegen</a>
+            <a class="btn btn-sm" href="/admin/users/new?team_id={team_id}&return_to=wizard">+ Mitglied anlegen</a>
             <a class="btn primary btn-sm" href="{_wiz_base}&step=3">Weiter: Besetzungsplan →</a>
           </div>
         </div>
@@ -7551,8 +7678,22 @@ def admin_team_settings_wizard():
             müssen. Feiertage der Team-Region werden dabei automatisch ausgenommen.
           </p>
           <ul style="margin:10px 0 14px 18px;">{plan_rows}</ul>
+          <div style="border:1px solid var(--bd);border-radius:8px;padding:12px;margin-bottom:14px;">
+            <b style="font-size:13px;">Neuen Besetzungsplan anlegen</b>
+            <form method="post" action="{_wiz_base}&step=3"
+                  style="display:flex;gap:10px;flex-wrap:wrap;align-items:flex-end;margin-top:8px;">
+              <input type="hidden" name="action" value="create_plan">
+              <div><label class="small" style="color:var(--mu);">Name</label><br>
+                <input type="text" name="name" value="{_html.escape(team['name'])} – Besetzung" style="min-width:200px;"></div>
+              <div><label class="small" style="color:var(--mu);">Mind. Besetzung</label><br>
+                <input type="number" name="default_min_staff" value="2" min="1" style="width:80px;"></div>
+              <label class="small" style="padding-bottom:6px;"><input type="checkbox" name="require_lead" value="1"> Leiter erforderlich</label>
+              <label class="small" style="padding-bottom:6px;"><input type="checkbox" name="auto_derive" value="1" checked> automatisch aus Arbeitszeiten</label>
+              <button class="btn btn-sm primary" type="submit">Anlegen</button>
+            </form>
+          </div>
           <div style="display:flex;gap:8px;flex-wrap:wrap;">
-            <a class="btn btn-sm" href="/admin#acc-staffing">Pläne verwalten (anlegen/ändern)</a>
+            {'<a class="btn btn-sm" href="/admin#acc-staffing">Pläne verwalten (anlegen/ändern)</a>' if u.get("admin_role") == "sysadmin" else ''}
             <a class="btn primary btn-sm" href="{_wiz_base}&step=4">Weiter: Genehmigungen →</a>
           </div>
         </div>
