@@ -95,6 +95,19 @@ def staffing_day_view():
             "SELECT * FROM staffing_day_accepted WHERE plan_id=? AND iso_date=?",
             (plan_id, iso_date)
         ).fetchone()
+
+        _special_rows = db.execute("""
+            SELECT slot_id, time_from, time_to, hours_mode, min_staff, min_leads, note
+            FROM special_opening_hours
+            WHERE team_id=? AND day=?
+        """, (plan["team_id"], iso_date)).fetchall()
+        special_by_slot = {}
+        special_whole_day = None
+        for sr in _special_rows:
+            if sr["slot_id"] is None:
+                special_whole_day = dict(sr)
+            else:
+                special_by_slot[sr["slot_id"]] = dict(sr)
     finally:
         db.close()
 
@@ -108,15 +121,18 @@ def staffing_day_view():
         override_users = [o for o in overrides
                           if o["slot_id"] == slot["id"]
                           and o["status"] in ("assigned", "confirmed")]
+        _special = special_by_slot.get(slot["id"]) or special_whole_day
         _tf, _tt = slot["time_from"], slot["time_to"]
+        if _special:
+            _tf, _tt = _special["time_from"], _special["time_to"]
         present = [a for a in assigned
                    if a["user_id"] not in absent_ids
                    and (not (_tf and _tt) or _user_works_in_slot(a["user_id"], iso_date, _tf, _tt))
                   ] + list(override_users)
         absent_in_slot = [a for a in assigned if a["user_id"] in absent_ids]
         count = len(present)
-        min_s = slot["min_staff"]
-        min_l = int(slot["min_lead"] or 0)
+        min_s = _special.get("min_staff") if _special and _special.get("min_staff") is not None else slot["min_staff"]
+        min_l = _special.get("min_leads") if _special and _special.get("min_leads") is not None else int(slot["min_lead"] or 0)
         lead_present_count = sum(1 for a in present if a["user_id"] in lead_uids)
         lead_ok = (lead_present_count >= min_l) if min_l > 0 else True
         status = "ok" if (count >= min_s and lead_ok) else ("warn" if count > 0 else "empty")
@@ -124,7 +140,7 @@ def staffing_day_view():
             "slot": slot, "present": present, "absent": absent_in_slot,
             "overrides": override_users, "count": count,
             "min_staff": min_s, "min_lead": min_l, "lead_missing": (min_l > 0 and lead_present_count == 0),
-            "status": status,
+            "status": status, "special": _special,
         })
 
     body = _render_staffing_day(

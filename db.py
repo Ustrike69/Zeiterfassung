@@ -725,6 +725,7 @@ def init_db():
         id INTEGER PRIMARY KEY AUTOINCREMENT,
         team_id INTEGER NOT NULL REFERENCES teams(id) ON DELETE CASCADE,
         day TEXT NOT NULL,
+        slot_id INTEGER DEFAULT NULL REFERENCES staffing_slots(id) ON DELETE CASCADE,
         time_from TEXT NOT NULL,
         time_to TEXT NOT NULL,
         hours_mode TEXT DEFAULT 'adjust',
@@ -734,9 +735,45 @@ def init_db():
         notified_at TEXT DEFAULT NULL,
         created_by INTEGER REFERENCES users(id),
         created_at TEXT DEFAULT (datetime('now')),
-        UNIQUE(team_id, day)
+        UNIQUE(team_id, day, slot_id)
     )""")
     db.execute("CREATE INDEX IF NOT EXISTS idx_special_opening_day ON special_opening_hours(day)")
+
+    # v3.0.27.dev10 – Sonderoeffnungszeiten slot-genau (bestehende Installationen):
+    # slot_id-Spalte ergaenzen UND den alten UNIQUE(team_id, day)-Constraint durch
+    # UNIQUE(team_id, day, slot_id) ersetzen (SQLite kennt kein ALTER TABLE fuer
+    # Constraints -> Tabelle neu anlegen und Daten kopieren).
+    if not _col_exists(db, "special_opening_hours", "slot_id"):
+        db.execute("ALTER TABLE special_opening_hours ADD COLUMN slot_id INTEGER DEFAULT NULL")
+    _soh_sql_row = db.execute(
+        "SELECT sql FROM sqlite_master WHERE type='table' AND name='special_opening_hours'"
+    ).fetchone()
+    if _soh_sql_row and _soh_sql_row["sql"] and "UNIQUE(team_id, day, slot_id)" not in _soh_sql_row["sql"]:
+        db.execute("ALTER TABLE special_opening_hours RENAME TO special_opening_hours_old")
+        db.execute("""CREATE TABLE special_opening_hours (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            team_id INTEGER NOT NULL REFERENCES teams(id) ON DELETE CASCADE,
+            day TEXT NOT NULL,
+            slot_id INTEGER DEFAULT NULL REFERENCES staffing_slots(id) ON DELETE CASCADE,
+            time_from TEXT NOT NULL,
+            time_to TEXT NOT NULL,
+            hours_mode TEXT DEFAULT 'adjust',
+            min_staff INTEGER DEFAULT NULL,
+            min_leads INTEGER DEFAULT NULL,
+            note TEXT DEFAULT '',
+            notified_at TEXT DEFAULT NULL,
+            created_by INTEGER REFERENCES users(id),
+            created_at TEXT DEFAULT (datetime('now')),
+            UNIQUE(team_id, day, slot_id)
+        )""")
+        db.execute("""INSERT INTO special_opening_hours
+            (id, team_id, day, slot_id, time_from, time_to, hours_mode, min_staff,
+             min_leads, note, notified_at, created_by, created_at)
+            SELECT id, team_id, day, slot_id, time_from, time_to, hours_mode, min_staff,
+                   min_leads, note, notified_at, created_by, created_at
+            FROM special_opening_hours_old""")
+        db.execute("DROP TABLE special_opening_hours_old")
+        db.execute("CREATE INDEX IF NOT EXISTS idx_special_opening_day ON special_opening_hours(day)")
 
     # v3.0.2.dev5 – Zeitvorlagen
     db.execute("""CREATE TABLE IF NOT EXISTS user_time_presets (

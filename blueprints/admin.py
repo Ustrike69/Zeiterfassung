@@ -8302,18 +8302,21 @@ def admin_team_special_hours():
             add_flash("Bitte gültiges Datum und Zeitfenster (von < bis) angeben.", "error")
             db.close()
             return redirect(f"/admin/teams/special-hours?team_id={team_id}")
-        db.execute("""
-            INSERT INTO special_opening_hours
-                (team_id, day, time_from, time_to, hours_mode, min_staff, min_leads, note, created_by)
-            VALUES (?,?,?,?,?,?,?,?,?)
-            ON CONFLICT(team_id, day) DO UPDATE SET
-                time_from=excluded.time_from, time_to=excluded.time_to,
-                hours_mode=excluded.hours_mode, min_staff=excluded.min_staff,
-                min_leads=excluded.min_leads, note=excluded.note
-        """, (team_id, day, tf, tt, mode,
-              int(min_staff) if min_staff.isdigit() else None,
-              int(min_leads) if min_leads.isdigit() else None,
-              note, u["id"]))
+        _selected_slot_ids = [int(x) for x in request.form.getlist("slot_ids") if x.isdigit()]
+        _targets = _selected_slot_ids if _selected_slot_ids else [None]
+        for _sid_target in _targets:
+            db.execute("""
+                INSERT INTO special_opening_hours
+                    (team_id, day, slot_id, time_from, time_to, hours_mode, min_staff, min_leads, note, created_by)
+                VALUES (?,?,?,?,?,?,?,?,?,?)
+                ON CONFLICT(team_id, day, slot_id) DO UPDATE SET
+                    time_from=excluded.time_from, time_to=excluded.time_to,
+                    hours_mode=excluded.hours_mode, min_staff=excluded.min_staff,
+                    min_leads=excluded.min_leads, note=excluded.note
+            """, (team_id, day, _sid_target, tf, tt, mode,
+                  int(min_staff) if min_staff.isdigit() else None,
+                  int(min_leads) if min_leads.isdigit() else None,
+                  note, u["id"]))
         db.commit()
         members = db.execute("""
             SELECT u2.id, u2.email, u2.display_name, u2.username
@@ -8361,6 +8364,26 @@ def admin_team_special_hours():
         return redirect("/admin#acc-special-hours")
 
     db.close()
+
+    db2 = connect()
+    _team_slots = db2.execute("""
+        SELECT ss.id, ss.label, ss.time_from, ss.time_to, sp.name as plan_name
+        FROM staffing_slots ss JOIN staffing_plans sp ON sp.id=ss.plan_id
+        WHERE sp.team_id=? AND sp.active=1
+        ORDER BY sp.name, COALESCE(ss.time_from,'99:99')
+    """, (team_id,)).fetchall()
+    db2.close()
+
+    _slot_checkboxes = "".join(
+        f'<label style="display:flex;align-items:center;gap:6px;margin-bottom:4px;">'
+        f'<input type="checkbox" name="slot_ids" value="{s["id"]}">'
+        f'{_html.escape(s["label"])} '
+        f'<span class="small" style="color:var(--mu);">'
+        f'({s["time_from"] or "?"}–{s["time_to"] or "?"}, {_html.escape(s["plan_name"])})</span>'
+        f'</label>'
+        for s in _team_slots
+    ) or '<p class="small" style="color:var(--mu);">Kein aktiver Besetzungsplan für dieses Team.</p>'
+
     _tomorrow = (_dt.date.today() + _dt.timedelta(days=1)).isoformat()
     body = f"""
     {flash_html()}
@@ -8376,14 +8399,21 @@ def admin_team_special_hours():
           <label style="font-size:12px;color:var(--mu);">1. Datum</label><br>
           {_date_input("day", _tomorrow, required=True)}
         </div>
+        <div style="margin-bottom:12px;">
+          <label style="font-size:12px;color:var(--mu);">2. Betroffene Slots
+            <span style="font-weight:400;">(keine Auswahl = ganzer Tag/alle Slots)</span></label><br>
+          <div style="margin-top:6px;padding:8px;background:var(--bg);border-radius:6px;">
+            {_slot_checkboxes}
+          </div>
+        </div>
         <div style="margin-bottom:12px;display:flex;gap:10px;align-items:flex-end;">
-          <div><label style="font-size:12px;color:var(--mu);">2. Geöffnet von</label><br>
+          <div><label style="font-size:12px;color:var(--mu);">3. Geöffnet von</label><br>
             <input type="text" class="time-mask" name="time_from" placeholder="08:00" required style="width:90px;"></div>
           <div><label style="font-size:12px;color:var(--mu);">bis</label><br>
             <input type="text" class="time-mask" name="time_to" placeholder="15:00" required style="width:90px;"></div>
         </div>
         <div style="margin-bottom:12px;">
-          <label style="font-size:12px;color:var(--mu);">3. Was passiert mit den Soll-Stunden?</label><br>
+          <label style="font-size:12px;color:var(--mu);">4. Was passiert mit den Soll-Stunden?</label><br>
           <label style="display:flex;gap:8px;align-items:flex-start;margin-top:6px;">
             <input type="radio" name="hours_mode" value="adjust" checked style="margin-top:3px;width:auto;">
             <span><b>Soll anpassen</b><br><span class="small" style="color:var(--mu);">
@@ -8397,7 +8427,7 @@ def admin_team_special_hours():
           </label>
         </div>
         <div style="margin-bottom:12px;display:flex;gap:10px;align-items:flex-end;">
-          <div><label style="font-size:12px;color:var(--mu);">4. Mind. Mitarbeiter <span style="font-weight:400;">(optional)</span></label><br>
+          <div><label style="font-size:12px;color:var(--mu);">5. Mind. Mitarbeiter <span style="font-weight:400;">(optional)</span></label><br>
             <input type="number" name="min_staff" min="0" style="width:90px;"></div>
           <div><label style="font-size:12px;color:var(--mu);">Mind. Leiter <span style="font-weight:400;">(optional)</span></label><br>
             <input type="number" name="min_leads" min="0" style="width:90px;"></div>

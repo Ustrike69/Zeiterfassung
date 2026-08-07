@@ -38,7 +38,7 @@ from blueprints.my_schedule import my_schedule_bp
 from blueprints.ai_assistant import ai_assistant_bp
 
 
-APP_VERSION = "v3.0.27.dev9"
+APP_VERSION = "v3.0.27.dev10"
 
 IS_DEV = os.environ.get("ZEITERFASSUNG_DEV_MODE") == "1"
 if IS_DEV:
@@ -8198,14 +8198,18 @@ def _get_staffing_week_data(plan_id: int) -> dict:
 
     # Sonderöffnungszeiten des Teams in dieser Woche
     special_hours = {}
+    special_by_slot_day = {}
     try:
         if _plan_row and _plan_row["team_id"]:
             for _sp in db.execute(
-                "SELECT day, time_from, time_to, hours_mode, min_staff, min_leads, note "
+                "SELECT day, slot_id, time_from, time_to, hours_mode, min_staff, min_leads, note "
                 "FROM special_opening_hours WHERE team_id=? AND day BETWEEN ? AND ?",
                 (_plan_row["team_id"], days[0].isoformat(), days[-1].isoformat())
             ).fetchall():
-                special_hours[_sp["day"]] = dict(_sp)
+                if _sp["slot_id"] is None:
+                    special_hours[_sp["day"]] = dict(_sp)
+                else:
+                    special_by_slot_day[(_sp["slot_id"], _sp["day"])] = dict(_sp)
     except Exception:
         pass
 
@@ -8237,13 +8241,16 @@ def _get_staffing_week_data(plan_id: int) -> dict:
               "special_hours": special_hours}
     for slot in slots:
         slot_days = []
-        tf = slot["time_from"]
-        tt = slot["time_to"]
         for day in days:
             iso = day.isoformat()
             if not _slot_applies_on_date(slot, iso, plan_id=plan_id):
                 slot_days.append(None)
                 continue
+            _special_wk = special_by_slot_day.get((slot["id"], iso)) or special_hours.get(iso)
+            tf = slot["time_from"]
+            tt = slot["time_to"]
+            if _special_wk:
+                tf, tt = _special_wk["time_from"], _special_wk["time_to"]
             assigned_list = assign_map.get(slot["id"], [])
             present = []
             absent  = []
@@ -8269,8 +8276,8 @@ def _get_staffing_week_data(plan_id: int) -> dict:
             lead_present  = [a for a in present if int(a["is_lead"] or 0)]
             staff_present = [a for a in present if not int(a["is_lead"] or 0)]
             count         = len(staff_present)
-            min_s         = slot["min_staff"]
-            min_l         = int(slot["min_lead"] or 0)
+            min_s         = _special_wk.get("min_staff") if _special_wk and _special_wk.get("min_staff") is not None else slot["min_staff"]
+            min_l         = _special_wk.get("min_leads") if _special_wk and _special_wk.get("min_leads") is not None else int(slot["min_lead"] or 0)
             lead_missing  = (min_l > 0 and len(lead_present) == 0)
             lead_ok       = len(lead_present) >= min_l if min_l > 0 else True
             status        = "ok" if (count >= min_s and lead_ok) else ("warn" if count > 0 or len(lead_present) > 0 else "empty")
@@ -8285,6 +8292,7 @@ def _get_staffing_week_data(plan_id: int) -> dict:
                 "lead_missing":  lead_missing,
                 "status":        status,
                 "slot_role":     slot["slot_role"] or "staff",
+                "special":       _special_wk,
             })
         result["slots"].append({"slot": slot, "days": slot_days})
     return result
@@ -8594,12 +8602,23 @@ def _render_staffing_week(data: dict, plan_id: int) -> str:
                 f'{staff_html}</div>'
                 if staff_html else ""
             )
+            _sp_wk = day_data.get("special")
+            _sp_wk_badge = ""
+            if _sp_wk:
+                _sp_wk_title = _html.escape(
+                    f'Sonderöffnungszeit {_sp_wk["time_from"]}–{_sp_wk["time_to"]}'
+                    + (f' · {_sp_wk["note"]}' if _sp_wk.get("note") else "")
+                )
+                _sp_wk_badge = (
+                    f'<span style="font-size:11px;color:#d97706;margin-left:4px;" '
+                    f'title="{_sp_wk_title}">🕒</span>'
+                )
             cells += (
                 f"<td style='padding:6px 10px;border-left:3px solid {color};{_r_border}{_hol_bg}cursor:pointer;'"
                 f" onclick=\"location.href='/staffing/day?date={day_iso}&plan_id={plan_id}'\">"
                 f'<div style="display:inline-block;background:{_badge_bg};color:#fff;'
                 f'border-radius:4px;padding:1px 7px;font-size:12px;font-weight:700;margin-bottom:4px;">'
-                f'{day_data["count"]}/{day_data["min_staff"]} {_SI[status]}</div>'
+                f'{day_data["count"]}/{day_data["min_staff"]} {_SI[status]}</div>{_sp_wk_badge}'
                 f'{_lead_row}{_staff_row}'
                 f'{_lead_warn}'
                 f'</td>'
@@ -8866,6 +8885,16 @@ def _render_staffing_day(iso_date, d, plan, plan_id, slot_data,
         badge_bg = _BC[status]
         time_str = (f" {slot['time_from']}–{slot['time_to']}"
                     if slot["time_from"] and slot["time_to"] else "")
+        _special = sd.get("special")
+        _special_badge = ""
+        if _special:
+            _special_badge = (
+                f'<span style="font-size:10px;padding:1px 6px;border-radius:4px;'
+                f'background:rgba(217,119,6,.15);color:#d97706;margin-left:6px;">'
+                f'🕒 Sonderöffnungszeit {_special["time_from"]}–{_special["time_to"]}'
+                f'{" · " + _html.escape(_special["note"]) if _special.get("note") else ""}'
+                f'</span>'
+            )
 
         _lead_uids = {tu["id"] for tu in team_users if tu["is_lead"]}
 
@@ -9002,6 +9031,7 @@ def _render_staffing_day(iso_date, d, plan, plan_id, slot_data,
             f'<div style="display:flex;align-items:center;gap:8px;margin-bottom:8px;flex-wrap:wrap;">'
             f'<strong style="font-size:14px;">{_html.escape(slot["label"])}</strong>'
             f'<span style="font-size:12px;color:var(--mu);">{time_str}</span>'
+            f'{_special_badge}'
             f'<span style="background:{badge_bg};color:#fff;border-radius:4px;'
             f'padding:1px 8px;font-size:12px;font-weight:700;margin-left:auto;">'
             f'{count}/{min_s} {_SI[status]}</span></div>'
