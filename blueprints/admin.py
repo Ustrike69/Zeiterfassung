@@ -8259,6 +8259,35 @@ def admin_team_settings_wizard():
     return render_template_string(layout("Team-Einstellungswizard", body, u, APP_VERSION))
 
 
+@admin_bp.get("/admin/teams/special-hours/slots-for-date")
+@login_required
+def admin_special_hours_slots_for_date():
+    from flask import jsonify
+    from app import _slot_applies_on_date
+    u = current_user()
+    team_id = request.args.get("team_id", type=int)
+    day = request.args.get("day", "")
+    if not team_id or not day or not _team_settings_wizard_allowed(u, team_id):
+        return jsonify({"applicable_slot_ids": []}), 403
+
+    import re as _re3
+    if not _re3.match(r"^\d{4}-\d{2}-\d{2}$", day):
+        return jsonify({"applicable_slot_ids": []})
+
+    db = connect()
+    slots = db.execute("""
+        SELECT ss.* FROM staffing_slots ss JOIN staffing_plans sp ON sp.id=ss.plan_id
+        WHERE sp.team_id=? AND sp.active=1
+    """, (team_id,)).fetchall()
+    db.close()
+
+    applicable = [
+        s["id"] for s in slots
+        if _slot_applies_on_date(dict(s), day)
+    ]
+    return jsonify({"applicable_slot_ids": applicable})
+
+
 @admin_bp.route("/admin/teams/special-hours", methods=["GET", "POST"])
 @team_admin_required
 def admin_team_special_hours():
@@ -8450,27 +8479,25 @@ def admin_team_special_hours():
         <a class="btn" href="/admin#acc-special-hours">Abbrechen</a>
       </form>
       <script>
-      function specialHoursFilterSlots() {{
+      let _specialHoursTeamId = {team_id};
+      async function specialHoursFilterSlots() {{
         var dayPicker = document.querySelector('.dt-wrap input.dt-pick');
         if (!dayPicker || !dayPicker.value) return;
-        var d = new Date(dayPicker.value + 'T00:00:00');
-        if (isNaN(d.getTime())) return;
-        var jsWd = d.getDay(); // 0=Sonntag..6=Samstag
-        var wd = jsWd === 0 ? 6 : jsWd - 1; // auf 0=Montag..6=Sonntag umrechnen
-        var anyVisible = false;
-        document.querySelectorAll('.special-slot-row').forEach(function(row) {{
-          var days = (row.dataset.weekdays || '').split(',').map(function(x){{return x.trim();}});
-          var matches = days.indexOf(String(wd)) !== -1;
-          row.style.display = matches ? 'flex' : 'none';
-          if (!matches) {{
+        try {{
+          const resp = await fetch('/admin/teams/special-hours/slots-for-date?team_id=' + _specialHoursTeamId + '&day=' + dayPicker.value);
+          const data = await resp.json();
+          const applicable = new Set((data.applicable_slot_ids || []).map(String));
+          var anyVisible = false;
+          document.querySelectorAll('.special-slot-row').forEach(function(row) {{
             var cb = row.querySelector('input[type="checkbox"]');
-            if (cb) cb.checked = false;
-          }} else {{
-            anyVisible = true;
-          }}
-        }});
-        var noneMsg = document.getElementById('special-slot-none');
-        if (noneMsg) noneMsg.style.display = anyVisible ? 'none' : 'block';
+            var matches = cb && applicable.has(cb.value);
+            row.style.display = matches ? 'flex' : 'none';
+            if (!matches && cb) cb.checked = false;
+            if (matches) anyVisible = true;
+          }});
+          var noneMsg = document.getElementById('special-slot-none');
+          if (noneMsg) noneMsg.style.display = anyVisible ? 'none' : 'block';
+        }} catch (e) {{}}
       }}
       document.addEventListener('DOMContentLoaded', function() {{
         var dayText = document.querySelector('input[name="day"]');
