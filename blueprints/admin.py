@@ -8367,7 +8367,7 @@ def admin_team_special_hours():
 
     db2 = connect()
     _team_slots = db2.execute("""
-        SELECT ss.id, ss.label, ss.time_from, ss.time_to, sp.name as plan_name
+        SELECT ss.id, ss.label, ss.time_from, ss.time_to, ss.weekdays, sp.name as plan_name
         FROM staffing_slots ss JOIN staffing_plans sp ON sp.id=ss.plan_id
         WHERE sp.team_id=? AND sp.active=1
         ORDER BY sp.name, COALESCE(ss.time_from,'99:99')
@@ -8375,7 +8375,8 @@ def admin_team_special_hours():
     db2.close()
 
     _slot_checkboxes = "".join(
-        f'<label style="display:flex;align-items:center;gap:6px;margin-bottom:4px;">'
+        f'<label class="special-slot-row" data-weekdays="{s["weekdays"] or "0,1,2,3,4"}" '
+        f'style="display:flex;align-items:center;gap:6px;margin-bottom:4px;">'
         f'<input type="checkbox" name="slot_ids" value="{s["id"]}">'
         f'{_html.escape(s["label"])} '
         f'<span class="small" style="color:var(--mu);">'
@@ -8383,6 +8384,11 @@ def admin_team_special_hours():
         f'</label>'
         for s in _team_slots
     ) or '<p class="small" style="color:var(--mu);">Kein aktiver Besetzungsplan für dieses Team.</p>'
+    _slot_checkboxes += (
+        '<p id="special-slot-none" class="small" style="color:var(--mu);display:none;">'
+        'Kein Slot passt zum gewählten Wochentag — alle oben ausblenden bedeutet: '
+        'keine Auswahl = Sonderöffnungszeit gilt für den ganzen Tag.</p>'
+    )
 
     _tomorrow = (_dt.date.today() + _dt.timedelta(days=1)).isoformat()
     body = f"""
@@ -8443,6 +8449,34 @@ def admin_team_special_hours():
         <button class="btn primary" type="submit">Speichern</button>
         <a class="btn" href="/admin#acc-special-hours">Abbrechen</a>
       </form>
+      <script>
+      function specialHoursFilterSlots() {{
+        var dayInput = document.querySelector('input[name="day"]');
+        if (!dayInput || !dayInput.value) return;
+        var d = new Date(dayInput.value + 'T00:00:00');
+        var jsWd = d.getDay(); // 0=Sonntag..6=Samstag
+        var wd = jsWd === 0 ? 6 : jsWd - 1; // auf 0=Montag..6=Sonntag umrechnen
+        var anyVisible = false;
+        document.querySelectorAll('.special-slot-row').forEach(function(row) {{
+          var days = (row.dataset.weekdays || '').split(',').map(function(x){{return x.trim();}});
+          var matches = days.indexOf(String(wd)) !== -1;
+          row.style.display = matches ? 'flex' : 'none';
+          if (!matches) {{
+            var cb = row.querySelector('input[type="checkbox"]');
+            if (cb) cb.checked = false;
+          }} else {{
+            anyVisible = true;
+          }}
+        }});
+        var noneMsg = document.getElementById('special-slot-none');
+        if (noneMsg) noneMsg.style.display = anyVisible ? 'none' : 'block';
+      }}
+      document.addEventListener('DOMContentLoaded', function() {{
+        var dayInput = document.querySelector('input[name="day"]');
+        if (dayInput) dayInput.addEventListener('change', specialHoursFilterSlots);
+        specialHoursFilterSlots();
+      }});
+      </script>
     </div>
     """
     return render_template_string(layout("Sonderöffnungszeit", body, u, APP_VERSION))
