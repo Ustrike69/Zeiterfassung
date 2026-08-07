@@ -3020,15 +3020,38 @@ def admin_home():
     for _lr in _lead_rows:
         team_leads.setdefault(_lr["team_id"], set()).add(_lr["user_id"])
     if _feature_enabled("staffing"):
-        plans = db.execute(
-            "SELECT sp.*, t.name as team_name FROM staffing_plans sp "
-            "JOIN teams t ON t.id=sp.team_id ORDER BY t.name, sp.name"
-        ).fetchall()
-        slots = db.execute(
-            "SELECT ss.*, sp.name as plan_name FROM staffing_slots ss "
-            "JOIN staffing_plans sp ON sp.id=ss.plan_id "
-            "ORDER BY ss.plan_id, COALESCE(ss.time_from,'99:99'), ss.sort_order"
-        ).fetchall()
+        if u.get("admin_role") == "team_admin":
+            _restriction_pl = u.get("team_restriction") or ""
+            _ids_pl = [x for x in _restriction_pl.split(",") if x.strip().isdigit()]
+            if _ids_pl:
+                _ph_pl = ",".join("?" * len(_ids_pl))
+                plans = db.execute(
+                    f"SELECT sp.*, t.name as team_name FROM staffing_plans sp "
+                    f"JOIN teams t ON t.id=sp.team_id "
+                    f"WHERE sp.team_id IN ({_ph_pl}) "
+                    f"ORDER BY t.name, sp.name",
+                    _ids_pl
+                ).fetchall()
+            else:
+                plans = []
+        else:
+            plans = db.execute(
+                "SELECT sp.*, t.name as team_name FROM staffing_plans sp "
+                "JOIN teams t ON t.id=sp.team_id ORDER BY t.name, sp.name"
+            ).fetchall()
+
+        _plan_ids_visible = {p["id"] for p in plans}
+        if _plan_ids_visible:
+            _ph_sl = ",".join("?" * len(_plan_ids_visible))
+            slots = db.execute(
+                f"SELECT ss.*, sp.name as plan_name FROM staffing_slots ss "
+                f"JOIN staffing_plans sp ON sp.id=ss.plan_id "
+                f"WHERE ss.plan_id IN ({_ph_sl}) "
+                f"ORDER BY ss.plan_id, COALESCE(ss.time_from,'99:99'), ss.sort_order",
+                list(_plan_ids_visible)
+            ).fetchall()
+        else:
+            slots = []
         all_assignments = db.execute("SELECT * FROM staffing_assignments").fetchall()
     else:
         plans = slots = all_assignments = []
