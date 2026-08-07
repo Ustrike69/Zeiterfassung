@@ -38,7 +38,7 @@ from blueprints.my_schedule import my_schedule_bp
 from blueprints.ai_assistant import ai_assistant_bp
 
 
-APP_VERSION = "v3.0.27.dev13"
+APP_VERSION = "v3.0.27.dev14"
 
 IS_DEV = os.environ.get("ZEITERFASSUNG_DEV_MODE") == "1"
 if IS_DEV:
@@ -8604,17 +8604,21 @@ def _render_staffing_week(data: dict, plan_id: int) -> str:
             )
             _sp_wk = day_data.get("special")
             _sp_wk_badge = ""
+            _sp_wk_cell_style = ""
             if _sp_wk:
                 _sp_wk_title = _html.escape(
                     f'Sonderöffnungszeit {_sp_wk["time_from"]}–{_sp_wk["time_to"]}'
                     + (f' · {_sp_wk["note"]}' if _sp_wk.get("note") else "")
                 )
                 _sp_wk_badge = (
-                    f'<span style="font-size:11px;color:#d97706;margin-left:4px;" '
-                    f'title="{_sp_wk_title}">🕒</span>'
+                    f'<div style="font-size:9px;font-weight:700;color:#d97706;'
+                    f'background:rgba(217,119,6,.15);border-radius:4px;padding:2px 5px;'
+                    f'margin-top:3px;display:inline-block;" title="{_sp_wk_title}">'
+                    f'🕒 Sonderzeit {_sp_wk["time_from"]}–{_sp_wk["time_to"]}</div>'
                 )
+                _sp_wk_cell_style = "border:1px solid #d97706;"
             cells += (
-                f"<td style='padding:6px 10px;border-left:3px solid {color};{_r_border}{_hol_bg}cursor:pointer;'"
+                f"<td style='padding:6px 10px;border-left:3px solid {color};{_r_border}{_hol_bg}{_sp_wk_cell_style}cursor:pointer;'"
                 f" onclick=\"location.href='/staffing/day?date={day_iso}&plan_id={plan_id}'\">"
                 f'<div style="display:inline-block;background:{_badge_bg};color:#fff;'
                 f'border-radius:4px;padding:1px 7px;font-size:12px;font-weight:700;margin-bottom:4px;">'

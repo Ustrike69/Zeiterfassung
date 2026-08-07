@@ -3438,15 +3438,20 @@ document.addEventListener('DOMContentLoaded',function(){{
         _team_ids_sh = [tm["id"] for tm in teams]
         _ph_sh = ",".join("?" * len(_team_ids_sh))
         _sh_rows = _sh_db.execute(
-            f"SELECT s.*, t.name as team_name FROM special_opening_hours s "
+            f"SELECT s.*, t.name as team_name, ss.label as slot_label "
+            f"FROM special_opening_hours s "
             f"JOIN teams t ON t.id=s.team_id "
-            f"WHERE s.team_id IN ({_ph_sh}) AND s.day >= ? ORDER BY s.day",
+            f"LEFT JOIN staffing_slots ss ON ss.id=s.slot_id "
+            f"WHERE s.team_id IN ({_ph_sh}) AND s.day >= ? "
+            f"ORDER BY s.day, ss.label",
             (*_team_ids_sh, today_iso)
         ).fetchall()
         _sh_db.close()
         _sh_trs = "".join(
             f'<tr><td>{_html.escape(s["team_name"])}</td>'
-            f'<td>{_fmt_d_sh(s["day"])}</td><td>{s["time_from"]}–{s["time_to"]}</td>'
+            f'<td>{_fmt_d_sh(s["day"])}</td>'
+            f'<td>{_html.escape(s["slot_label"]) if s["slot_label"] else "🗓️ Ganzer Tag"}</td>'
+            f'<td>{s["time_from"]}–{s["time_to"]}</td>'
             f'<td>{"Soll angepasst" if s["hours_mode"] == "adjust" else "Soll bleibt (Gleitzeit)"}</td>'
             f'<td>{s["min_staff"] if s["min_staff"] is not None else "–"} / {s["min_leads"] if s["min_leads"] is not None else "–"}</td>'
             f'<td class="small">{_html.escape(s["note"] or "")}</td>'
@@ -3454,7 +3459,7 @@ document.addEventListener('DOMContentLoaded',function(){{
             f'onsubmit="return confirm(\'Sonderöffnungszeit wirklich löschen?\');">'
             f'<button class="btn danger btn-sm" type="submit" style="padding:2px 8px;">×</button></form></td></tr>'
             for s in _sh_rows
-        ) or '<tr><td colspan="7" class="small" style="color:var(--mu);">Keine kommenden Sonderöffnungszeiten.</td></tr>'
+        ) or '<tr><td colspan="8" class="small" style="color:var(--mu);">Keine kommenden Sonderöffnungszeiten.</td></tr>'
         _sh_add_btns = "".join(
             f'<a class="btn btn-sm primary" href="/admin/teams/special-hours?team_id={tm["id"]}" '
             f'style="margin-right:6px;">+ {_html.escape(tm["name"])}</a>'
@@ -3473,7 +3478,7 @@ document.addEventListener('DOMContentLoaded',function(){{
             Tages-Soll angepasst oder die Differenz läuft über das Gleitzeitkonto.
           </p>
           <table style="width:100%;border-collapse:collapse;font-size:13px;margin-bottom:12px;">
-            <thead><tr><th>Team</th><th>Datum</th><th>Fenster</th><th>Stunden</th><th>Min. MA/Leiter</th><th>Notiz</th><th></th></tr></thead>
+            <thead><tr><th>Team</th><th>Datum</th><th>Slot</th><th>Fenster</th><th>Stunden</th><th>Min. MA/Leiter</th><th>Notiz</th><th></th></tr></thead>
             <tbody>{_sh_trs}</tbody>
           </table>
           <div>{_sh_add_btns}</div>
