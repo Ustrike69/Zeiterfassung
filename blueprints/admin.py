@@ -8451,9 +8451,10 @@ def admin_team_special_hours():
       </form>
       <script>
       function specialHoursFilterSlots() {{
-        var dayInput = document.querySelector('input[name="day"]');
-        if (!dayInput || !dayInput.value) return;
-        var d = new Date(dayInput.value + 'T00:00:00');
+        var dayPicker = document.querySelector('.dt-wrap input.dt-pick');
+        if (!dayPicker || !dayPicker.value) return;
+        var d = new Date(dayPicker.value + 'T00:00:00');
+        if (isNaN(d.getTime())) return;
         var jsWd = d.getDay(); // 0=Sonntag..6=Samstag
         var wd = jsWd === 0 ? 6 : jsWd - 1; // auf 0=Montag..6=Sonntag umrechnen
         var anyVisible = false;
@@ -8472,8 +8473,12 @@ def admin_team_special_hours():
         if (noneMsg) noneMsg.style.display = anyVisible ? 'none' : 'block';
       }}
       document.addEventListener('DOMContentLoaded', function() {{
-        var dayInput = document.querySelector('input[name="day"]');
-        if (dayInput) dayInput.addEventListener('change', specialHoursFilterSlots);
+        var dayText = document.querySelector('input[name="day"]');
+        var dayPicker = document.querySelector('.dt-wrap input.dt-pick');
+        if (dayPicker) dayPicker.addEventListener('change', specialHoursFilterSlots);
+        if (dayText) dayText.addEventListener('input', function() {{
+          setTimeout(specialHoursFilterSlots, 50);
+        }});
         specialHoursFilterSlots();
       }});
       </script>
