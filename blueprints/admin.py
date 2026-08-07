@@ -7711,6 +7711,21 @@ def admin_team_settings_wizard():
         add_flash("Leiter-Status aktualisiert.", "success")
         return redirect(f"{_wiz_base}&step=2")
 
+    if request.method == "POST" and step == 2 and request.form.get("action") == "set_leads_bulk":
+        _lead_ids_bulk = {int(x) for x in request.form.getlist("lead_ids") if x.isdigit()}
+        _lead_ids_bulk &= _member_ids
+        db.execute("UPDATE user_teams SET is_lead=0 WHERE team_id=?", (team_id,))
+        if _lead_ids_bulk:
+            _ph_lb = ",".join("?" * len(_lead_ids_bulk))
+            db.execute(
+                f"UPDATE user_teams SET is_lead=1 WHERE team_id=? AND user_id IN ({_ph_lb})",
+                [team_id] + list(_lead_ids_bulk)
+            )
+        db.commit()
+        db.close()
+        add_flash("Leiter-Zuweisung gespeichert.", "success")
+        return redirect(f"{_wiz_base}&step=2")
+
     if request.method == "POST" and step == 3 and request.form.get("action") == "delete_plan":
         _dp_pid = request.form.get("plan_id", type=int) or 0
         _pr = db.execute("SELECT team_id FROM staffing_plans WHERE id=?", (_dp_pid,)).fetchone()
@@ -7809,17 +7824,37 @@ def admin_team_settings_wizard():
     # ── Schritt 2: Mitglieder ──────────────────────────────────────────────
     if step == 2:
         _year_m = _dt.date.today().year
+        _lead_grid_rows = "".join(
+            f'<div style="display:flex;align-items:center;gap:10px;margin-bottom:4px;'
+            f'padding:6px 8px;border-radius:6px;background:'
+            f'{"rgba(234,179,8,0.08)" if m["is_lead"] else "transparent"};">'
+            f'<label style="display:flex;align-items:center;gap:6px;flex:1;opacity:.7;">'
+            f'<input type="checkbox" checked disabled>'
+            f'{_html.escape(m["display_name"] or m["username"])}</label>'
+            f'<label style="display:flex;align-items:center;gap:4px;font-size:12px;color:var(--mu);">'
+            f'<input type="checkbox" name="lead_ids" value="{m["id"]}"'
+            f'{" checked" if m["is_lead"] else ""}> 👑 Leiter</label>'
+            f'</div>'
+            for m in _members
+        )
+        _lead_grid_section = f"""
+        <div style="margin-bottom:16px;padding:12px;background:var(--bg);border-radius:8px;">
+          <b style="font-size:13px;">👑 Leiter festlegen</b>
+          <p class="small" style="color:var(--mu);margin:4px 0 10px;">
+            Mitgliedschaft ist hier nur informativ — Teamzuordnung kann
+            ausschließlich ein Systemadministrator ändern.
+          </p>
+          <form method="post" action="{_wiz_base}&step=2">
+            <input type="hidden" name="action" value="set_leads_bulk">
+            {_lead_grid_rows}
+            <button class="btn primary btn-sm" type="submit" style="margin-top:8px;">Speichern</button>
+          </form>
+        </div>
+        """
         rows_m = ""
         for m in _members:
             _mname = _html.escape(m["display_name"] or m["username"])
             _lead_badge = " <span class='small' style='color:#eab308;'>👑 Leiter</span>" if m["is_lead"] else ""
-            _lead_toggle = f"""
-                  <form method="post" action="{_wiz_base}&step=2" style="display:inline;">
-                    <input type="hidden" name="action" value="toggle_lead">
-                    <input type="hidden" name="member_id" value="{m['id']}">
-                    <input type="hidden" name="is_lead" value="{0 if m['is_lead'] else 1}">
-                    <button class="btn btn-sm" type="submit">{"👑 Leiter entfernen" if m['is_lead'] else "👑 Zum Leiter machen"}</button>
-                  </form>"""
             vc_m = _vacation_calc(m["id"], _year_m)
             _sb_m = _fmt_minutes_signed(_get_start_balance_minutes(m["id"]))
             rows_m += f"""
@@ -7829,7 +7864,6 @@ def admin_team_settings_wizard():
                 <div style="display:flex;gap:6px;flex-wrap:wrap;align-items:center;">
                   <a class="btn btn-sm" href="/admin/user/{m['id']}/schedule">🕐 Arbeitszeiten</a>
                   <a class="btn btn-sm" href="/admin/users/{m['id']}/edit">⚙️ Details</a>
-                  {_lead_toggle}
                 </div>
               </div>
               <form method="post" action="{_wiz_base}&step=2"
@@ -7857,6 +7891,7 @@ def admin_team_settings_wizard():
             Lege neue Mitglieder an und pflege pro Mitglied Arbeitszeiten (Zeitschema),
             Urlaubskontingent und Gleitzeit-Startsaldo.
           </p>
+          {_lead_grid_section}
           {rows_m}
           <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:12px;">
             <a class="btn btn-sm" href="/admin/users/new?team_id={team_id}&return_to=wizard">+ Mitglied anlegen</a>
