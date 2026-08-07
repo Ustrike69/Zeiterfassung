@@ -2964,7 +2964,7 @@ def admin_periods_unlock():
 @admin_bp.get("/admin")
 @admin_required
 def admin_home():
-    from app import bootstrap, flash_html, layout, _date_input, _fmt_minutes, _get_user_schedule_for_day, _get_visible_user_ids, _feature_enabled, _get_timezone, _t_month_short, _fmt_backup_size, _get_backup_config, _get_mail_config, _REGION_LABEL, _render_per_user_settings_section, _render_admin_overtime_section, _render_admin_absences_section, _render_appearance_section, _render_regional_section, _render_backup_section, _render_bot_section, _render_update_section, _render_overtime_defaults_section, _render_features_section, _render_school_holidays_section, _render_admin_teams_inline, _render_admin_staffing_inline, APP_VERSION
+    from app import bootstrap, flash_html, layout, _date_input, _fmt_minutes, _get_user_schedule_for_day, _get_visible_user_ids, _feature_enabled, _get_timezone, _t_month_short, _fmt_backup_size, _get_backup_config, _get_mail_config, _REGION_LABEL, _render_per_user_settings_section, _render_admin_overtime_section, _render_admin_absences_section, _render_appearance_section, _render_regional_section, _render_backup_section, _render_bot_section, _render_update_section, _render_overtime_defaults_section, _render_features_section, _render_school_holidays_section, _render_admin_staffing_inline, APP_VERSION
     bootstrap()
     u = current_user()
     from flask import session as _flask_session
@@ -4668,7 +4668,7 @@ def admin_mail_settings_save():
 @admin_bp.post("/admin/mail-settings/test")
 @sysadmin_required
 def admin_mail_settings_test():
-    from app import bootstrap, add_flash, _date_input, _fmt_date_de, _fmt_minutes_signed, _fmt_vac_days, _send_mail, _build_csv_bytes, _region_picker, _vacation_calc, _vacation_used_days, _count_absence_workdays, _get_visible_user_ids, _calc_balance_end_at, _feature_enabled, _get_app_config, _render_admin_overtime_section, _render_admin_absences_section, _render_overtime_defaults_section, _render_features_section, _render_school_holidays_section, _render_admin_teams_inline, _render_admin_staffing_inline
+    from app import bootstrap, add_flash, _date_input, _fmt_date_de, _fmt_minutes_signed, _fmt_vac_days, _send_mail, _build_csv_bytes, _region_picker, _vacation_calc, _vacation_used_days, _count_absence_workdays, _get_visible_user_ids, _calc_balance_end_at, _feature_enabled, _get_app_config, _render_admin_overtime_section, _render_admin_absences_section, _render_overtime_defaults_section, _render_features_section, _render_school_holidays_section, _render_admin_staffing_inline
     bootstrap()
     recipient = (request.form.get("test_recipient") or "").strip()
     if not re.match(r'^[^@\s]+@[^@\s]+\.[^@\s]+$', recipient):
@@ -5078,7 +5078,8 @@ def _render_admin_teams(teams, all_users, team_members) -> str:
     </script>"""
 
 
-def _render_admin_teams_inline(teams, all_users, team_members, team_leads=None) -> str:
+def _render_admin_teams_inline(teams, all_users, team_members, team_leads=None, u=None) -> str:
+    from app import _region_picker, _date_input
     team_leads = team_leads or {}
     team_rows = ""
     for tm in teams:
@@ -5109,6 +5110,44 @@ def _render_admin_teams_inline(teams, all_users, team_members, team_leads=None) 
             f'</div>'
             for u in all_users
         )
+        _is_sysadmin_for_members = bool(u and u.get("admin_role") == "sysadmin")
+        if _is_sysadmin_for_members:
+            _members_block = f'''
+              <form method="post" action="/admin/teams">
+                <input type="hidden" name="action" value="members">
+                <input type="hidden" name="team_id" value="{tid}">
+                <p style="font-size:13px;font-weight:600;margin-bottom:8px;">{t('admin.team_members')}</p>
+                {checkboxes}
+                <div style="margin-top:12px;">
+                  <button class="btn primary btn-sm" type="submit">{t('btn.save')}</button>
+                </div>
+              </form>
+            '''
+        else:
+            _lead_grid_rows_tm = "".join(
+                f'<div style="display:flex;align-items:center;gap:10px;margin-bottom:4px;'
+                f'padding:4px 6px;border-radius:6px;background:'
+                f'{"rgba(234,179,8,0.08)" if mu["id"] in lead_ids_for_team else "transparent"};">'
+                f'<label style="display:flex;align-items:center;gap:6px;flex:1;opacity:.7;">'
+                f'<input type="checkbox" checked disabled>'
+                f'{_html.escape(mu["display_name"] or mu["username"])}</label>'
+                f'<label style="display:flex;align-items:center;gap:4px;font-size:12px;color:var(--mu);">'
+                f'<input type="checkbox" name="lead_ids" value="{mu["id"]}"'
+                f'{" checked" if mu["id"] in lead_ids_for_team else ""}> 👑 Leiter</label>'
+                f'</div>'
+                for mu in all_users if mu["id"] in member_ids
+            ) or f'<p style="color:var(--mu);">{t("admin.no_data")}</p>'
+            _members_block = f'''
+              <form method="post" action="/admin/teams">
+                <input type="hidden" name="action" value="set_leads_bulk">
+                <input type="hidden" name="team_id" value="{tid}">
+                <p style="font-size:13px;font-weight:600;margin-bottom:8px;">{t('admin.team_members')}</p>
+                {_lead_grid_rows_tm}
+                <div style="margin-top:12px;">
+                  <button class="btn primary btn-sm" type="submit">{t('btn.save')}</button>
+                </div>
+              </form>
+            '''
         team_rows += f"""
         <div class="acc" style="margin-bottom:8px;">
           <button class="acc-hdr" type="button"
@@ -5125,15 +5164,7 @@ def _render_admin_teams_inline(teams, all_users, team_members, team_leads=None) 
           </button>
           <div class="acc-body" id="tm-body-{tid}">
             <div class="acc-inner">
-              <form method="post" action="/admin/teams">
-                <input type="hidden" name="action" value="members">
-                <input type="hidden" name="team_id" value="{tid}">
-                <p style="font-size:13px;font-weight:600;margin-bottom:8px;">{t('admin.team_members')}</p>
-                {checkboxes}
-                <div style="margin-top:12px;">
-                  <button class="btn primary btn-sm" type="submit">{t('btn.save')}</button>
-                </div>
-              </form>
+              {_members_block}
               <div style="margin-top:8px;">
                 <form method="post" action="/admin/teams" style="margin:0;"
                       onsubmit="return confirm('{t('confirm.delete')}')">
@@ -5187,10 +5218,21 @@ def _render_admin_teams_inline(teams, all_users, team_members, team_leads=None) 
                   </div>
                   <div style="margin-bottom:8px;">
                     <label style="font-size:12px;color:var(--mu);">Zeiterfassungsmodus</label><br>
-                    <select name="time_tracking_mode">
+                    <select name="time_tracking_mode" id="ttm-select-{tm['id']}" onchange="document.getElementById('ttm-date-{tm['id']}').required = this.value==='deviation';">
                       <option value="daily"{" selected" if tm["time_tracking_mode"] != "deviation" else ""}>Täglich erfassen</option>
                       <option value="deviation"{" selected" if tm["time_tracking_mode"] == "deviation" else ""}>Nur Abweichungen vom Einsatzplan</option>
                     </select>
+                  </div>
+                  <div style="margin-bottom:8px;">
+                    <label style="font-size:12px;color:var(--mu);">Gültig ab</label><br>
+                    <input type="date" name="time_tracking_mode_valid_from"
+                           id="ttm-date-{tm['id']}"
+                           value="{tm['time_tracking_mode_valid_from'] or ''}"
+                           {"required" if tm["time_tracking_mode"] == "deviation" else ""}>
+                    <p class="small" style="color:var(--mu);margin-top:2px;">
+                      Ab diesem Datum gilt der gewählte Modus — Tage davor
+                      bleiben unverändert (keine rückwirkende Änderung).
+                    </p>
                   </div>
                   <div style="margin-bottom:8px;">
                     <label><input type="checkbox" name="business_trips_enabled" value="1"
@@ -5200,6 +5242,47 @@ def _render_admin_teams_inline(teams, all_users, team_members, team_leads=None) 
                     <label><input type="checkbox" name="kontierung_enabled" value="1"
                            {"checked" if tm["kontierung_enabled"] else ""}> Kontierung aktiv</label>
                   </div>
+                  <div style="margin-bottom:8px;">
+                    <label><input type="checkbox" name="schedule_self_edit_enabled" value="1"
+                           {"checked" if tm["schedule_self_edit_enabled"] != 0 else ""}>
+                           Mitarbeiter dürfen eigenes Zeitschema bearbeiten</label>
+                  </div>
+                  <div style="margin-bottom:8px;">
+                    <label><input type="checkbox" name="fixed_schedule_only" value="1"
+                           {"checked" if tm["allowed_schedule_modes"] == "daily" else ""}>
+                           Zeitschema für alle Mitarbeiter auf feste Blöcke festlegen</label>
+                    <p class="small" style="color:var(--mu);margin:2px 0 0 24px;">
+                      Erzwingt für alle Team-Mitglieder das Modell "Tagesblöcke"
+                      (feste Kommen/Gehen-Zeiten) statt Wochenstunden-Modelle.
+                    </p>
+                  </div>
+                  <div style="margin-bottom:8px;">
+                    <label style="font-size:12px;color:var(--mu);">Standard-Sprache für neue Team-Mitglieder</label><br>
+                    <select name="default_language">
+                      <option value=""{" selected" if not tm["default_language"] else ""}>— Keine Vorgabe (Systemstandard) —</option>
+                      <option value="de"{" selected" if tm["default_language"]=="de" else ""}>Deutsch</option>
+                      <option value="en"{" selected" if tm["default_language"]=="en" else ""}>English</option>
+                    </select>
+                  </div>
+                  <div style="margin-bottom:8px;">
+                    <label style="font-size:12px;color:var(--mu);">Standard-Erfassungsbeginn für neue Mitarbeiter</label><br>
+                    {_date_input("default_tracking_start_date", tm["default_tracking_start_date"] or "")}
+                  </div>
+                  <div style="margin-bottom:8px;">
+                    <label><input type="checkbox" name="vacation_entitlement_self_edit_enabled" value="1"
+                           {"checked" if tm["vacation_entitlement_self_edit_enabled"] else ""}>
+                           Mitarbeiter dürfen eigenen Urlaubsanspruch bearbeiten</label>
+                  </div>
+                  <div style="margin-bottom:8px;">
+                    <label><input type="checkbox" name="vacation_carryover_self_edit_enabled" value="1"
+                           {"checked" if tm["vacation_carryover_self_edit_enabled"] else ""}>
+                           Mitarbeiter dürfen eigenen Urlaubsübertrag bearbeiten</label>
+                  </div>
+                  <div style="margin-bottom:8px;">
+                    <label><input type="checkbox" name="balance_start_self_edit_enabled" value="1"
+                           {"checked" if tm["balance_start_self_edit_enabled"] else ""}>
+                           Mitarbeiter dürfen eigenen Stundensaldo-Start bearbeiten</label>
+                  </div>
                   <button class="btn btn-sm primary" type="submit">{t('btn.save')}</button>
                 </form>
               </details>
@@ -5207,8 +5290,9 @@ def _render_admin_teams_inline(teams, all_users, team_members, team_leads=None) 
           </div>
         </div>"""
 
-    return f"""
-      <!-- Team-Wizard -->
+    _is_sysadmin_u = u and u.get("admin_role") == "sysadmin"
+    if _is_sysadmin_u:
+        _team_wizard_card_html = f'''
       <div style="background:var(--ca);border:1px solid var(--br);border-radius:10px;
                   padding:16px;margin-bottom:1rem;display:flex;align-items:center;
                   justify-content:space-between;gap:12px;flex-wrap:wrap;">
@@ -5221,6 +5305,28 @@ def _render_admin_teams_inline(teams, all_users, team_members, team_leads=None) 
         </div>
         <a class="btn primary btn-sm" href="/admin/teams/wizard?step=1">Wizard starten →</a>
       </div>
+        '''
+    elif u and u.get("admin_role") == "team_admin":
+        _team_wizard_card_html = f'''
+      <div style="background:var(--ca);border:1px solid var(--br);border-radius:10px;
+                  padding:16px;margin-bottom:1rem;display:flex;align-items:center;
+                  justify-content:space-between;gap:12px;flex-wrap:wrap;">
+        <div>
+          <strong>⚙️ Team-Einstellungswizard</strong>
+          <p class="small" style="color:var(--mu);margin:4px 0 0;">
+            Passe die Einstellungen deines Teams an (Flextag-Name,
+            Zeiterfassungsmodus, Dienstreisen, Kontierung, Sprache).
+          </p>
+        </div>
+        <a class="btn primary btn-sm" href="/admin/teams/settings-wizard">Einstellungen öffnen →</a>
+      </div>
+        '''
+    else:
+        _team_wizard_card_html = ""
+
+    _manual_team_form = ""
+    if u and u.get("admin_role") == "sysadmin":
+        _manual_team_form = f'''
       <!-- Neues Team (manuell) -->
       <div style="background:var(--ca);border:1px solid var(--br);border-radius:10px;
                   padding:16px;margin-bottom:1.5rem;">
@@ -5247,6 +5353,12 @@ def _render_admin_teams_inline(teams, all_users, team_members, team_leads=None) 
           </div>
         </form>
       </div>
+        '''
+
+    return f"""
+      <!-- Team-Wizard -->
+      {_team_wizard_card_html}
+      {_manual_team_form}
       <!-- Teams Liste -->
       {team_rows if team_rows else f'<p style="color:var(--mu);">{t("admin.no_teams")}</p>'}"""
 
@@ -7141,6 +7253,26 @@ def admin_teams():
                        (_lead_val_tl, _mid_tl, tid))
             db.commit()
             add_flash("Leiter-Status aktualisiert.", "success")
+        elif action == "set_leads_bulk":
+            tid = int(request.form.get("team_id", 0))
+            if u.get("admin_role") == "team_admin":
+                _own_slb = {int(x) for x in (u.get("team_restriction") or "").split(",") if x.strip().isdigit()}
+                if tid not in _own_slb:
+                    db.close()
+                    abort(403)
+            _member_ids_slb = {r["user_id"] for r in db.execute(
+                "SELECT user_id FROM user_teams WHERE team_id=?", (tid,)
+            ).fetchall()}
+            _lead_ids_slb = {int(x) for x in request.form.getlist("lead_ids") if x.isdigit()} & _member_ids_slb
+            db.execute("UPDATE user_teams SET is_lead=0 WHERE team_id=?", (tid,))
+            if _lead_ids_slb:
+                _ph_slb = ",".join("?" * len(_lead_ids_slb))
+                db.execute(
+                    f"UPDATE user_teams SET is_lead=1 WHERE team_id=? AND user_id IN ({_ph_slb})",
+                    [tid] + list(_lead_ids_slb)
+                )
+            db.commit()
+            add_flash("Leiter-Zuweisung gespeichert.", "success")
         elif action == "set_allowed_modes":
             tid = int(request.form.get("team_id", 0))
             modes = [m for m in request.form.getlist("allowed_modes") if m in ("weekly", "daily_hours", "daily")]
