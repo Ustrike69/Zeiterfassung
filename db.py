@@ -848,6 +848,7 @@ def init_db():
         ("vacation_entitlement_self_edit_enabled", "INTEGER DEFAULT 0"),
         ("vacation_carryover_self_edit_enabled", "INTEGER DEFAULT 0"),
         ("balance_start_self_edit_enabled", "INTEGER DEFAULT 0"),
+        ("time_tracking_mode_valid_from", "TEXT DEFAULT NULL"),
     ]:
         if not _col_exists(db, "teams", col):
             db.execute(f"ALTER TABLE teams ADD COLUMN {col} {defn}")

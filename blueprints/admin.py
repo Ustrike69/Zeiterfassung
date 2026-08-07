@@ -7156,6 +7156,8 @@ def admin_teams():
             time_tracking_mode = request.form.get("time_tracking_mode", "daily")
             if time_tracking_mode not in ("daily", "deviation"):
                 time_tracking_mode = "daily"
+            _mode_valid_from_raw = (request.form.get("time_tracking_mode_valid_from") or "").strip()
+            time_tracking_mode_valid_from = _mode_valid_from_raw or datetime.date.today().isoformat()
             business_trips_enabled = 1 if request.form.get("business_trips_enabled") == "1" else 0
             kontierung_enabled = 1 if request.form.get("kontierung_enabled") == "1" else 0
             default_language = (request.form.get("default_language") or "").strip() or None
@@ -7170,13 +7172,15 @@ def admin_teams():
             balance_start_self_edit_enabled = 1 if request.form.get("balance_start_self_edit_enabled") == "1" else 0
             db.execute(
                 """UPDATE teams SET flextag_label=?, time_tracking_mode=?,
+                       time_tracking_mode_valid_from=?,
                        business_trips_enabled=?, kontierung_enabled=?,
                        default_language=?, allowed_schedule_modes=?,
                        schedule_self_edit_enabled=?, default_tracking_start_date=?,
                        vacation_entitlement_self_edit_enabled=?, vacation_carryover_self_edit_enabled=?,
                        balance_start_self_edit_enabled=?
                    WHERE id=?""",
-                (flextag_label, time_tracking_mode, business_trips_enabled,
+                (flextag_label, time_tracking_mode, time_tracking_mode_valid_from,
+                 business_trips_enabled,
                  kontierung_enabled, default_language, allowed_schedule_modes,
                  schedule_self_edit_enabled, default_tracking_start_date,
                  vacation_entitlement_self_edit_enabled, vacation_carryover_self_edit_enabled,
@@ -7768,6 +7772,8 @@ def admin_team_settings_wizard():
         time_tracking_mode = request.form.get("time_tracking_mode", "daily")
         if time_tracking_mode not in ("daily", "deviation"):
             time_tracking_mode = "daily"
+        _mode_valid_from_raw = (request.form.get("time_tracking_mode_valid_from") or "").strip()
+        time_tracking_mode_valid_from = _mode_valid_from_raw or _dt.date.today().isoformat()
         business_trips_enabled = 1 if request.form.get("business_trips_enabled") == "1" else 0
         kontierung_enabled = 1 if request.form.get("kontierung_enabled") == "1" else 0
         default_language = (request.form.get("default_language") or "").strip() or None
@@ -7782,13 +7788,15 @@ def admin_team_settings_wizard():
         balance_start_self_edit_enabled = 1 if request.form.get("balance_start_self_edit_enabled") == "1" else 0
         db.execute("""
             UPDATE teams SET flextag_label=?, time_tracking_mode=?,
+                   time_tracking_mode_valid_from=?,
                    business_trips_enabled=?, kontierung_enabled=?,
                    default_language=?, allowed_schedule_modes=?,
                    schedule_self_edit_enabled=?, default_tracking_start_date=?,
                    vacation_entitlement_self_edit_enabled=?, vacation_carryover_self_edit_enabled=?,
                    balance_start_self_edit_enabled=?
             WHERE id=?
-        """, (flextag_label, time_tracking_mode, business_trips_enabled,
+        """, (flextag_label, time_tracking_mode, time_tracking_mode_valid_from,
+              business_trips_enabled,
               kontierung_enabled, default_language, allowed_schedule_modes,
               schedule_self_edit_enabled, default_tracking_start_date,
               vacation_entitlement_self_edit_enabled, vacation_carryover_self_edit_enabled,
@@ -7987,10 +7995,21 @@ def admin_team_settings_wizard():
         </div>
         <div style="margin-bottom:12px;">
           <label style="font-size:12px;color:var(--mu);">Zeiterfassungsmodus</label><br>
-          <select name="time_tracking_mode" style="width:100%;">
+          <select name="time_tracking_mode" id="ttm-select-wiz" style="width:100%;" onchange="document.getElementById('ttm-date-wiz').required = this.value==='deviation';">
             <option value="daily"{' selected' if team['time_tracking_mode']!='deviation' else ''}>Täglich erfassen</option>
             <option value="deviation"{' selected' if team['time_tracking_mode']=='deviation' else ''}>Nur Abweichungen vom Einsatzplan</option>
           </select>
+        </div>
+        <div style="margin-bottom:12px;">
+          <label style="font-size:12px;color:var(--mu);">Gültig ab</label><br>
+          <input type="date" name="time_tracking_mode_valid_from"
+                 id="ttm-date-wiz" style="width:100%;"
+                 value="{team['time_tracking_mode_valid_from'] or ''}"
+                 {"required" if team["time_tracking_mode"] == "deviation" else ""}>
+          <p class="small" style="color:var(--mu);margin-top:2px;">
+            Ab diesem Datum gilt der gewählte Modus — Tage davor
+            bleiben unverändert (keine rückwirkende Änderung).
+          </p>
         </div>
         <div style="margin-bottom:12px;">
           <label><input type="checkbox" name="business_trips_enabled" value="1"

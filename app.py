@@ -38,7 +38,7 @@ from blueprints.my_schedule import my_schedule_bp
 from blueprints.ai_assistant import ai_assistant_bp
 
 
-APP_VERSION = "v3.0.27.dev5"
+APP_VERSION = "v3.0.27.dev6"
 
 IS_DEV = os.environ.get("ZEITERFASSUNG_DEV_MODE") == "1"
 if IS_DEV:
@@ -3512,7 +3512,8 @@ def _actual_minutes_for_day(user_id: int, iso_day: str) -> int:
             ).fetchall()
             if not rows:
                 _ts = _get_user_team_settings(user_id)
-                if _ts["time_tracking_mode"] == "deviation":
+                _vf = _ts.get("time_tracking_mode_valid_from")
+                if _ts["time_tracking_mode"] == "deviation" and (not _vf or iso_day >= _vf):
                     return _expected_minutes_for_day(user_id, iso_day)
             total = 0
             for r in rows:
@@ -6688,10 +6689,21 @@ def _render_admin_teams_inline(teams, all_users, team_members, team_leads=None, 
                   </div>
                   <div style="margin-bottom:8px;">
                     <label style="font-size:12px;color:var(--mu);">Zeiterfassungsmodus</label><br>
-                    <select name="time_tracking_mode">
+                    <select name="time_tracking_mode" id="ttm-select-{tm['id']}" onchange="document.getElementById('ttm-date-{tm['id']}').required = this.value==='deviation';">
                       <option value="daily"{" selected" if tm["time_tracking_mode"] != "deviation" else ""}>Täglich erfassen</option>
                       <option value="deviation"{" selected" if tm["time_tracking_mode"] == "deviation" else ""}>Nur Abweichungen vom Einsatzplan</option>
                     </select>
+                  </div>
+                  <div style="margin-bottom:8px;">
+                    <label style="font-size:12px;color:var(--mu);">Gültig ab</label><br>
+                    <input type="date" name="time_tracking_mode_valid_from"
+                           id="ttm-date-{tm['id']}"
+                           value="{tm['time_tracking_mode_valid_from'] or ''}"
+                           {"required" if tm["time_tracking_mode"] == "deviation" else ""}>
+                    <p class="small" style="color:var(--mu);margin-top:2px;">
+                      Ab diesem Datum gilt der gewählte Modus — Tage davor
+                      bleiben unverändert (keine rückwirkende Änderung).
+                    </p>
                   </div>
                   <div style="margin-bottom:8px;">
                     <label><input type="checkbox" name="business_trips_enabled" value="1"
@@ -7907,7 +7919,7 @@ def _get_user_team_settings(user_id: int) -> dict:
     db = connect()
     try:
         rows = db.execute("""
-            SELECT t.flextag_label, t.time_tracking_mode,
+            SELECT t.flextag_label, t.time_tracking_mode, t.time_tracking_mode_valid_from,
                    t.business_trips_enabled, t.kontierung_enabled,
                    t.default_language, t.schedule_self_edit_enabled,
                    t.default_tracking_start_date
@@ -7919,6 +7931,7 @@ def _get_user_team_settings(user_id: int) -> dict:
     if not rows:
         return {
             "flextag_label": None, "time_tracking_mode": "daily",
+            "time_tracking_mode_valid_from": None,
             "business_trips_enabled": True, "kontierung_enabled": True,
             "default_language": None, "schedule_self_edit_enabled": True,
             "default_tracking_start_date": None,
@@ -7926,6 +7939,8 @@ def _get_user_team_settings(user_id: int) -> dict:
     flextag_label = next((r["flextag_label"] for r in rows if r["flextag_label"]), None)
     modes = {r["time_tracking_mode"] or "daily" for r in rows}
     time_tracking_mode = "deviation" if modes == {"deviation"} else "daily"
+    _vf_dates = [r["time_tracking_mode_valid_from"] for r in rows if r["time_tracking_mode_valid_from"]]
+    time_tracking_mode_valid_from = max(_vf_dates) if _vf_dates else None
     business_trips_enabled = all(r["business_trips_enabled"] for r in rows)
     kontierung_enabled = all(r["kontierung_enabled"] for r in rows)
     default_language = next((r["default_language"] for r in rows if r["default_language"]), None)
@@ -7938,6 +7953,7 @@ def _get_user_team_settings(user_id: int) -> dict:
     return {
         "flextag_label": flextag_label,
         "time_tracking_mode": time_tracking_mode,
+        "time_tracking_mode_valid_from": time_tracking_mode_valid_from,
         "business_trips_enabled": business_trips_enabled,
         "kontierung_enabled": kontierung_enabled,
         "default_language": default_language,

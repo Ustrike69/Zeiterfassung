@@ -312,6 +312,15 @@ def balance_view():
                 '<span class="small" style="color:var(--mu);">auto</span>'
             )
 
+        _auto_time_in = ""
+        _auto_time_out = ""
+        if _deviation_mode_bv and not _blocks_d and r["actual"] > 0:
+            from app import _get_day_blocks
+            _auto_blocks = _get_day_blocks(u["id"], r["day"])
+            if _auto_blocks:
+                _auto_time_in = _auto_blocks[0]["time_from"][:5]
+                _auto_time_out = _auto_blocks[-1]["time_to"][:5]
+
         # Row base style
         if _is_missing_d:
             _base_d = "background:rgba(220,38,38,.08);"
@@ -338,9 +347,10 @@ def balance_view():
                 f"<a href='/day/{r['day']}' style='text-decoration:none;color:inherit;'>{_date_str_d}"
                 f"<span style='font-size:11px;opacity:.35;margin-left:3px;'>&#8599;</span></a></td>"
                 f"<td {_td}>{_status_html}</td>"
-                f"<td {_td}></td><td {_td}></td>"
+                f"<td {_td} style='color:var(--mu);'>{_auto_time_in}</td>"
+                f"<td {_td} style='color:var(--mu);'>{_auto_time_out}</td>"
                 f"<td {_td_r}></td>"
-                f"<td {_td_r}></td>"
+                f"<td {_td_r} style='color:var(--mu);'>{_fmt_minutes(r['actual']) if r['actual'] else ''}</td>"
                 f"<td {_td_r} style='padding:8px 6px;text-align:right;color:var(--mu);'>{_soll_str_d}</td>"
                 f"<td {_td_r}><b style='color:{delta_clr};'>{_delta_str_d}</b></td>"
                 f"<td {_td_r}><b style='color:{running_clr};'>{_running_str_d}</b></td>"
