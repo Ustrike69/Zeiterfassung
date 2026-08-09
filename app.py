@@ -38,7 +38,7 @@ from blueprints.my_schedule import my_schedule_bp
 from blueprints.ai_assistant import ai_assistant_bp
 
 
-APP_VERSION = "v3.0.27.dev14"
+APP_VERSION = "v3.0.27.dev15"
 
 IS_DEV = os.environ.get("ZEITERFASSUNG_DEV_MODE") == "1"
 if IS_DEV:
@@ -8295,6 +8295,20 @@ def _get_staffing_week_data(plan_id: int) -> dict:
                 "special":       _special_wk,
             })
         result["slots"].append({"slot": slot, "days": slot_days})
+
+    # Nachbearbeitung: Tage mit vollständiger Sonderabdeckung markieren —
+    # zeigt in der Wochenansicht EINE vereinheitlichte Sonderzeit-Kachel
+    # statt einer Kachel je Slot (siehe _render_staffing_week).
+    for i, day in enumerate(days):
+        _iso_check = day.isoformat()
+        _day_entries = [
+            s["days"][i] for s in result["slots"]
+            if s["days"][i] is not None
+        ]
+        if _day_entries and all(e.get("special") for e in _day_entries):
+            for e in _day_entries:
+                e["all_special"] = True
+
     return result
 
 
@@ -8535,6 +8549,24 @@ def _render_staffing_week(data: dict, plan_id: int) -> str:
             if day_data is None:
                 cells += (f"<td style='padding:6px 10px;{_hol_bg}{_r_border}cursor:pointer;'"
                           f" onclick=\"location.href='/staffing/day?date={day_iso}&plan_id={plan_id}'\"></td>")
+                continue
+            if day_data.get("all_special"):
+                _cs_wk = day_data["special"]
+                _cs_wk_title = _html.escape(
+                    f'Sonderöffnungszeit {_cs_wk["time_from"]}–{_cs_wk["time_to"]}'
+                    + (f' · {_cs_wk["note"]}' if _cs_wk.get("note") else "")
+                )
+                cells += (
+                    f"<td style='padding:6px 10px;{_r_border}{_hol_bg}cursor:pointer;'"
+                    f" onclick=\"location.href='/staffing/day?date={day_iso}&plan_id={plan_id}'\""
+                    f" title=\"{_cs_wk_title}\">"
+                    f'<div style="padding:6px;border:2px solid #d97706;border-radius:6px;'
+                    f'background:rgba(217,119,6,.08);text-align:center;">'
+                    f'<div style="font-size:10px;font-weight:700;color:#d97706;">🕒 SONDERZEIT</div>'
+                    f'<div style="font-size:13px;font-weight:700;margin-top:2px;">'
+                    f'{_cs_wk["time_from"]}–{_cs_wk["time_to"]}</div>'
+                    f'</div></td>'
+                )
                 continue
             status    = day_data["status"]
             color     = "#dc2626" if day_data.get("lead_missing") else _SC[status]
@@ -8811,7 +8843,9 @@ def _staffing_user_color(user_id: int) -> tuple:
 
 def _render_staffing_day(iso_date, d, plan, plan_id, slot_data,
                           team_users, absent_ids, absences,
-                          overrides, accepted, u) -> str:
+                          overrides, accepted, u,
+                          special_by_slot=None, special_whole_day=None,
+                          all_slots_special=False, consolidated_special=None) -> str:
     _WD_NAMES = [t("wd.mon"), t("wd.tue"), t("wd.wed"), t("wd.thu"),
                  t("wd.fri"), t("wd.sat"), t("wd.sun")]
     prev_d   = (d - datetime.timedelta(days=1)).isoformat()
@@ -8880,7 +8914,104 @@ def _render_staffing_day(iso_date, d, plan, plan_id, slot_data,
     _BC = {"ok": "#16a34a", "warn": "#d97706", "empty": "#dc2626"}
 
     slots_html = ""
-    for sd in slot_data:
+
+    if all_slots_special and consolidated_special:
+        _cs = consolidated_special
+        _seen_uids = set()
+        _cs_present, _cs_absent = [], []
+        for sd in slot_data:
+            for a in sd["present"]:
+                uid = _row_uid(a)
+                if uid in _seen_uids:
+                    continue
+                _seen_uids.add(uid)
+                _cs_present.append(a)
+            for a in sd["absent"]:
+                uid = _row_uid(a)
+                if uid in _seen_uids:
+                    continue
+                _seen_uids.add(uid)
+                _cs_absent.append(a)
+
+        _cs_min_s = _cs.get("min_staff")
+        _cs_min_l = _cs.get("min_leads")
+        _cs_lead_uids = {tu["id"] for tu in team_users if tu["is_lead"]}
+        _cs_lead_present = sum(1 for a in _cs_present if _row_uid(a) in _cs_lead_uids)
+        _cs_lead_ok = (_cs_lead_present >= _cs_min_l) if _cs_min_l else True
+        _cs_count = len(_cs_present)
+        _cs_status = ("ok" if (_cs_min_s is None or _cs_count >= _cs_min_s) and _cs_lead_ok
+                      else ("warn" if _cs_count > 0 else "empty"))
+        _cs_badge_bg = _BC[_cs_status]
+
+        _cs_present_leads = [a for a in _cs_present if _row_uid(a) in _cs_lead_uids]
+        _cs_present_staff = [a for a in _cs_present if _row_uid(a) not in _cs_lead_uids]
+
+        def _cs_present_row(a):
+            _uc_bg, _uc_tx = _staffing_user_color(_row_uid(a))
+            return (
+                '<div style="padding:3px 0;display:flex;align-items:center;gap:6px;">'
+                f'<span style="background:{_uc_bg};color:{_uc_tx};border-radius:3px;'
+                'padding:1px 8px;font-size:11px;font-weight:600;">'
+                + _html.escape(_row_name(a)) + '</span>'
+                + '<span style="color:#16a34a;font-size:12px;">✓</span>'
+                + '</div>'
+            )
+
+        _cs_sections = []
+        if _cs_present_leads:
+            _cs_sections.append(
+                f'<div style="font-size:10px;font-weight:700;text-transform:uppercase;'
+                f'letter-spacing:.04em;color:#eab308;margin:0 0 2px;">👑 {lead_label}</div>'
+                + "".join(_cs_present_row(a) for a in _cs_present_leads)
+            )
+        if _cs_present_staff:
+            _cs_sections.append(
+                f'<div style="font-size:10px;font-weight:700;text-transform:uppercase;'
+                f'letter-spacing:.04em;color:var(--mu);margin:{"6px" if _cs_present_leads else "0"} 0 2px;">👤 '
+                f'{t("staffing.role_staff")}</div>'
+                + "".join(_cs_present_row(a) for a in _cs_present_staff)
+            )
+        _cs_present_rows = "".join(_cs_sections) or '<div style="color:var(--mu);font-size:12px;">–</div>'
+
+        _cs_absent_rows = "".join(
+            '<div style="padding:3px 0;display:flex;align-items:center;gap:6px;">'
+            '<span style="background:#dc2626;color:#fff;border-radius:3px;'
+            'padding:1px 6px;font-size:11px;">✗</span>'
+            + _html.escape(_row_name(a))
+            + f'<span style="font-size:10px;color:var(--mu);">'
+              f'{absence_map.get(_row_uid(a) or 0, "")}</span>'
+            + '</div>'
+            for a in _cs_absent
+        )
+        _cs_absent_section = (
+            f'<div class="staff-section">'
+            f'<div class="staff-section-hdr">🏖 {_lbl_absent}</div>'
+            f'{_cs_absent_rows}</div>'
+        ) if _cs_absent_rows else ""
+
+        _cs_note_html = (
+            f'<div class="small" style="color:var(--mu);margin:4px 0 8px;">{_html.escape(_cs["note"])}</div>'
+            if _cs.get("note") else ""
+        )
+
+        slots_html = (
+            f'<div class="slot-day-card status-{_cs_status}" style="border-color:#d97706;background:rgba(217,119,6,.06);">'
+            f'<div style="display:flex;align-items:center;gap:8px;margin-bottom:4px;flex-wrap:wrap;">'
+            f'<span style="font-size:11px;font-weight:700;text-transform:uppercase;color:#d97706;">'
+            f'🕒 Sonderöffnungszeit — heute gilt nur dieses Fenster</span>'
+            f'<span style="background:{_cs_badge_bg};color:#fff;border-radius:4px;'
+            f'padding:1px 8px;font-size:12px;font-weight:700;margin-left:auto;">'
+            f'{_cs_count}/{_cs_min_s if _cs_min_s is not None else "–"} {_SI[_cs_status]}</span></div>'
+            f'<div style="font-size:20px;font-weight:700;margin-bottom:4px;">{_cs["time_from"]}–{_cs["time_to"]}</div>'
+            f'{_cs_note_html}'
+            f'<div class="staff-section">'
+            f'<div class="staff-section-hdr">✅ {_lbl_present} ({_cs_count})</div>'
+            f'{_cs_present_rows}</div>'
+            f'{_cs_absent_section}'
+            f'</div>'
+        )
+
+    for sd in ([] if (all_slots_special and consolidated_special) else slot_data):
         slot     = sd["slot"]
         status   = sd["status"]
         count    = sd["count"]

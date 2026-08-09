@@ -143,9 +143,14 @@ def staffing_day_view():
             "status": status, "special": _special,
         })
 
+    _all_slots_special = bool(slot_data) and all(sd["special"] for sd in slot_data)
+    _consolidated_special = slot_data[0]["special"] if _all_slots_special else None
+
     body = _render_staffing_day(
         iso_date, d, plan, plan_id, slot_data,
-        team_users, absent_ids, absences, overrides, accepted, u
+        team_users, absent_ids, absences, overrides, accepted, u,
+        special_by_slot=special_by_slot, special_whole_day=special_whole_day,
+        all_slots_special=_all_slots_special, consolidated_special=_consolidated_special
     )
     return render_template_string(layout(
         f"{d.strftime('%d.%m.%Y')} – {_html.escape(plan['name'])}",
