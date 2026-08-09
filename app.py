@@ -39,7 +39,7 @@ from blueprints.ai_assistant import ai_assistant_bp
 from blueprints.passkeys import passkeys_bp
 
 
-APP_VERSION = "v3.0.27.dev22"
+APP_VERSION = "v3.0.27.dev23"
 
 IS_DEV = os.environ.get("ZEITERFASSUNG_DEV_MODE") == "1"
 if IS_DEV:
@@ -9061,6 +9061,7 @@ def _render_staffing_day(iso_date, d, plan, plan_id, slot_data,
     _lbl_present   = t("staffing.present")
     _lbl_absent    = t("staffing.absent")
     _lbl_override  = t("staffing.override_title")
+    _lbl_override_ok = t("staffing.override_title_ok")
     _lbl_assign    = t("staffing.override_assign")
     _lbl_request   = t("staffing.override_request")
     _lbl_confirm   = t("staffing.override_require_confirm")
@@ -9283,7 +9284,7 @@ def _render_staffing_day(iso_date, d, plan, plan_id, slot_data,
 
         _can_assign = _can_assign_staffing_for_plan(u, plan_id)
         override_form = ""
-        if status != "ok" and _can_assign:
+        if _can_assign:
             present_uids = {_row_uid(a) for a in sd["present"]}
             _slot_role_req = slot["slot_role"] or "staff"
             _slot_min_lead = int(slot["min_lead"] or 0)
@@ -9322,7 +9323,7 @@ def _render_staffing_day(iso_date, d, plan, plan_id, slot_data,
                     f'<div class="staff-section" style="margin-top:10px;padding-top:10px;'
                     f'border-top:1px solid var(--br);">'
                     f'<div style="font-size:11px;color:var(--mu);font-weight:600;margin-bottom:6px;">'
-                    f'➕ {_lbl_override}</div>'
+                    f'➕ {_lbl_override if status != "ok" else _lbl_override_ok}</div>'
                     f'<form method="post" action="/staffing/day/override">'
                     f'<input type="hidden" name="date" value="{iso_date}">'
                     f'<input type="hidden" name="plan_id" value="{plan_id}">'
