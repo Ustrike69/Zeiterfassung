@@ -38,7 +38,7 @@ from blueprints.my_schedule import my_schedule_bp
 from blueprints.ai_assistant import ai_assistant_bp
 
 
-APP_VERSION = "v3.0.27.dev17"
+APP_VERSION = "v3.0.27.dev18"
 
 IS_DEV = os.environ.get("ZEITERFASSUNG_DEV_MODE") == "1"
 if IS_DEV:
@@ -8380,6 +8380,16 @@ def _get_staffing_month_data(plan_id: int) -> dict:
         _plan_row_am = None
         auto_derive_m = False
 
+    _special_days_month = set()
+    if _plan_row_am and _plan_row_am["team_id"]:
+        _first_day_m = days[0].isoformat()
+        _last_day_m = days[-1].isoformat()
+        for _sr in db.execute(
+            "SELECT DISTINCT day FROM special_opening_hours WHERE team_id=? AND day BETWEEN ? AND ?",
+            (_plan_row_am["team_id"], _first_day_m, _last_day_m)
+        ).fetchall():
+            _special_days_month.add(_sr["day"])
+
     if auto_derive_m and _plan_row_am and _plan_row_am["team_id"]:
         members_m = db.execute("""
             SELECT ut.user_id, ut.is_lead, u.username, u.display_name
@@ -8454,7 +8464,7 @@ def _get_staffing_month_data(plan_id: int) -> dict:
         return _voc_cache_m[key]
 
     result = {"year": year, "month": month, "days": [], "accepted_dates": accepted_dates,
-              "lead_label": lead_label_m}
+              "lead_label": lead_label_m, "special_days": _special_days_month}
     for day in days:
         iso = day.isoformat()
         day_slots = []
@@ -8760,6 +8770,7 @@ def _render_staffing_month(data: dict, plan_id: int) -> str:
     first_wd = data["days"][0]["date"].weekday()
     tds = ["<td></td>"] * first_wd
     accepted_dates = data.get("accepted_dates", set())
+    special_days = data.get("special_days", set())
 
     _SI = {"ok": "✅", "warn": "⚠️", "empty": "❌"}
 
@@ -8786,6 +8797,11 @@ def _render_staffing_month(data: dict, plan_id: int) -> str:
         bg        = "background:var(--ca);" if is_we else ""
         today_ol  = "outline:2px solid var(--ac);outline-offset:-2px;" if is_today else ""
         accepted_badge = '<span style="float:right;font-size:9px;color:#16a34a;font-weight:700;">✓</span>' if is_accepted else ""
+        _special_dot = (
+            '<div style="position:absolute;top:2px;right:2px;font-size:10px;" '
+            'title="Sonderöffnungszeit an diesem Tag">🕒</div>'
+            if iso in special_days else ""
+        )
 
         slot_lines = ""
         for s in day_data["slots"]:
@@ -8802,8 +8818,9 @@ def _render_staffing_month(data: dict, plan_id: int) -> str:
                     f'⚠️ Kein {_html.escape(lead_label)}</div>'
                 )
         tds.append(
-            f'<td style="padding:4px;vertical-align:top;cursor:pointer;{border}{bg}{today_ol}'
+            f'<td style="padding:4px;vertical-align:top;cursor:pointer;position:relative;{border}{bg}{today_ol}'
             f"min-width:72px;\" onclick=\"location.href='/staffing/day?date={iso}&plan_id={plan_id}'\">"
+            f'{_special_dot}'
             f'<div style="font-size:11px;font-weight:700;margin-bottom:2px;">'
             f'{day.day}{accepted_badge}</div>'
             f'{slot_lines}</td>'
