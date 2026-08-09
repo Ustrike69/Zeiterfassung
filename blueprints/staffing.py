@@ -108,6 +108,13 @@ def staffing_day_view():
                 special_whole_day = dict(sr)
             else:
                 special_by_slot[sr["slot_id"]] = dict(sr)
+
+        _excluded_uids = {
+            r["user_id"] for r in db.execute(
+                "SELECT user_id FROM special_hours_exclusions WHERE team_id=? AND day=?",
+                (plan["team_id"], iso_date)
+            ).fetchall()
+        }
     finally:
         db.close()
 
@@ -150,7 +157,8 @@ def staffing_day_view():
         iso_date, d, plan, plan_id, slot_data,
         team_users, absent_ids, absences, overrides, accepted, u,
         special_by_slot=special_by_slot, special_whole_day=special_whole_day,
-        all_slots_special=_all_slots_special, consolidated_special=_consolidated_special
+        all_slots_special=_all_slots_special, consolidated_special=_consolidated_special,
+        excluded_uids=_excluded_uids
     )
     return render_template_string(layout(
         f"{d.strftime('%d.%m.%Y')} – {_html.escape(plan['name'])}",

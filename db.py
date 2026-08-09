@@ -739,6 +739,18 @@ def init_db():
     )""")
     db.execute("CREATE INDEX IF NOT EXISTS idx_special_opening_day ON special_opening_hours(day)")
 
+    # v3.0.27.dev17 – manueller Ausschluss einzelner Mitglieder aus einer
+    # Sonderöffnungszeit (Aktivieren nutzt weiterhin staffing_overrides)
+    db.execute("""CREATE TABLE IF NOT EXISTS special_hours_exclusions (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        team_id INTEGER NOT NULL REFERENCES teams(id) ON DELETE CASCADE,
+        day TEXT NOT NULL,
+        user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+        created_by INTEGER REFERENCES users(id),
+        created_at TEXT DEFAULT (datetime('now')),
+        UNIQUE(team_id, day, user_id)
+    )""")
+
     # v3.0.27.dev10 – Sonderoeffnungszeiten slot-genau (bestehende Installationen):
     # slot_id-Spalte ergaenzen UND den alten UNIQUE(team_id, day)-Constraint durch
     # UNIQUE(team_id, day, slot_id) ersetzen (SQLite kennt kein ALTER TABLE fuer

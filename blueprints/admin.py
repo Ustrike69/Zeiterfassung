@@ -8395,7 +8395,7 @@ def admin_team_special_hours():
             add_flash(f"{len(_members_n)} Mitglied(er) werden benachrichtigt.", "success")
 
         add_flash(f"Sonderöffnungszeit für {_fmt_date_de(day)} gespeichert.", "success")
-        return redirect("/admin#acc-special-hours")
+        return redirect(f"/admin/teams/special-hours/{team_id}/{day}/attendance")
 
     db.close()
 
@@ -8517,6 +8517,101 @@ def admin_team_special_hours():
     </div>
     """
     return render_template_string(layout("Sonderöffnungszeit", body, u, APP_VERSION))
+
+
+@admin_bp.get("/admin/teams/special-hours/<int:team_id>/<day>/attendance")
+@admin_bp.post("/admin/teams/special-hours/<int:team_id>/<day>/attendance")
+@team_admin_required
+def admin_special_hours_attendance(team_id: int, day: str):
+    from app import bootstrap, layout, flash_html, APP_VERSION, _get_special_hours_attendance, add_flash, _fmt_date_de
+    bootstrap()
+    u = current_user()
+    if not _team_settings_wizard_allowed(u, team_id):
+        abort(403)
+
+    db = connect()
+    _sh_rows = db.execute(
+        "SELECT time_from, time_to FROM special_opening_hours WHERE team_id=? AND day=? LIMIT 1",
+        (team_id, day)
+    ).fetchall()
+    if not _sh_rows:
+        db.close()
+        add_flash("Keine Sonderöffnungszeit für diesen Tag gefunden.", "error")
+        return redirect("/admin#acc-special-hours")
+    _tf, _tt = _sh_rows[0]["time_from"], _sh_rows[0]["time_to"]
+
+    if request.method == "POST":
+        _activate_ids = {int(x) for x in request.form.getlist("activate_ids") if x.isdigit()}
+        _exclude_ids = {int(x) for x in request.form.getlist("exclude_ids") if x.isdigit()}
+
+        db.execute("DELETE FROM special_hours_exclusions WHERE team_id=? AND day=?", (team_id, day))
+        for uid in _exclude_ids:
+            db.execute(
+                "INSERT INTO special_hours_exclusions (team_id, day, user_id, created_by) VALUES (?,?,?,?)",
+                (team_id, day, uid, u["id"])
+            )
+
+        _plan_row = db.execute("SELECT id FROM staffing_plans WHERE team_id=? AND active=1 LIMIT 1", (team_id,)).fetchone()
+        if _plan_row:
+            _first_slot = db.execute("SELECT id FROM staffing_slots WHERE plan_id=? LIMIT 1", (_plan_row["id"],)).fetchone()
+            if _first_slot:
+                for uid in _activate_ids:
+                    db.execute(
+                        "INSERT OR IGNORE INTO staffing_overrides "
+                        "(plan_id, slot_id, user_id, iso_date, status, note, created_by) "
+                        "VALUES (?,?,?,?,'assigned',?,?)",
+                        (_plan_row["id"], _first_slot["id"], uid, day, "Sonderöffnungszeit", u["id"])
+                    )
+        db.commit()
+        db.close()
+        add_flash("Anwesenheit für die Sonderöffnungszeit gespeichert.", "success")
+        return redirect("/admin#acc-special-hours")
+
+    db.close()
+    attendance = _get_special_hours_attendance(team_id, day, _tf, _tt)
+
+    _present_rows = "".join(
+        f'<label style="display:flex;align-items:center;gap:8px;padding:4px 0;">'
+        f'<input type="checkbox" name="exclude_ids" value="{m["id"]}">'
+        f'<span>✅ {_html.escape(m["display_name"] or m["username"])}</span>'
+        f'<span class="small" style="color:var(--mu);margin-left:auto;">automatisch anwesend — zum Ausschließen anhaken</span>'
+        f'</label>'
+        for m in attendance["present"]
+    ) or '<p class="small" style="color:var(--mu);">Niemand wäre automatisch anwesend.</p>'
+
+    _absent_rows = "".join(
+        f'<label style="display:flex;align-items:center;gap:8px;padding:4px 0;">'
+        f'<input type="checkbox" name="activate_ids" value="{m["id"]}">'
+        f'<span>➕ {_html.escape(m["display_name"] or m["username"])}</span>'
+        f'<span class="small" style="color:var(--mu);margin-left:auto;">automatisch abwesend — zum Aktivieren anhaken</span>'
+        f'</label>'
+        for m in attendance["absent"]
+    ) or '<p class="small" style="color:var(--mu);">Alle wären automatisch anwesend.</p>'
+
+    body = f"""
+    {flash_html()}
+    <div class="card" style="max-width:560px;">
+      <h3 style="margin-top:0;">👥 Anwesenheit anpassen — {_fmt_date_de(day)}</h3>
+      <p class="small" style="color:var(--mu);">
+        Sonderfenster {_tf}–{_tt}. Standardmäßig gilt das normale Zeitschema
+        jedes Mitglieds. Hier kannst du gezielt jemanden zusätzlich
+        aktivieren oder jemanden ausschließen.
+      </p>
+      <form method="post">
+        <div style="margin:16px 0;">
+          <b style="font-size:13px;">Automatisch anwesend</b>
+          <div style="margin-top:6px;">{_present_rows}</div>
+        </div>
+        <div style="margin:16px 0;">
+          <b style="font-size:13px;">Automatisch abwesend</b>
+          <div style="margin-top:6px;">{_absent_rows}</div>
+        </div>
+        <button class="btn primary" type="submit">Speichern</button>
+        <a class="btn" href="/admin#acc-special-hours">Überspringen</a>
+      </form>
+    </div>
+    """
+    return render_template_string(layout("Anwesenheit anpassen", body, u, APP_VERSION))
 
 
 @admin_bp.post("/admin/teams/special-hours/<int:sid>/delete")

@@ -38,7 +38,7 @@ from blueprints.my_schedule import my_schedule_bp
 from blueprints.ai_assistant import ai_assistant_bp
 
 
-APP_VERSION = "v3.0.27.dev16"
+APP_VERSION = "v3.0.27.dev17"
 
 IS_DEV = os.environ.get("ZEITERFASSUNG_DEV_MODE") == "1"
 if IS_DEV:
@@ -407,6 +407,37 @@ def _user_works_in_slot(user_id: int, iso_date: str, time_from: str, time_to: st
         except (ValueError, IndexError):
             continue
     return False
+
+
+def _get_special_hours_attendance(team_id: int, day: str, time_from: str, time_to: str) -> dict:
+    """Ermittelt für ein Sonderzeitfenster, wer laut normalem Zeitschema
+    automatisch anwesend/abwesend wäre. Gibt {"present": [...], "absent": [...]}
+    mit User-Dicts zurück."""
+    db = connect()
+    try:
+        members = db.execute("""
+            SELECT u.id, u.username, u.display_name, ut.is_lead
+            FROM users u JOIN user_teams ut ON ut.user_id=u.id
+            WHERE ut.team_id=? AND u.is_active=1 ORDER BY u.display_name
+        """, (team_id,)).fetchall()
+        absent_today = {
+            r["user_id"] for r in db.execute(
+                "SELECT user_id FROM absences WHERE date_from<=? AND date_to>=?",
+                (day, day)
+            ).fetchall()
+        }
+    finally:
+        db.close()
+
+    present, absent = [], []
+    for m in members:
+        if m["id"] in absent_today:
+            absent.append(dict(m))
+        elif _user_works_in_slot(m["id"], day, time_from, time_to):
+            present.append(dict(m))
+        else:
+            absent.append(dict(m))
+    return {"present": present, "absent": absent}
 
 
 def _find_staffing_gaps_for_absence(user_id: int, date_from: str, date_to: str) -> list:
@@ -8213,6 +8244,18 @@ def _get_staffing_week_data(plan_id: int) -> dict:
     except Exception:
         pass
 
+    # Manuell ausgeschlossene Mitglieder pro Tag (special_hours_exclusions)
+    excluded_by_day = {}
+    try:
+        if _plan_row and _plan_row["team_id"]:
+            for _ex in db.execute(
+                "SELECT day, user_id FROM special_hours_exclusions WHERE team_id=? AND day BETWEEN ? AND ?",
+                (_plan_row["team_id"], days[0].isoformat(), days[-1].isoformat())
+            ).fetchall():
+                excluded_by_day.setdefault(_ex["day"], set()).add(_ex["user_id"])
+    except Exception:
+        pass
+
     db.close()
 
     _voc_cache_w: dict = {}
@@ -8272,6 +8315,11 @@ def _get_staffing_week_data(plan_id: int) -> dict:
                     continue
                 present.append(o)
                 _already_present_uids.add(o["user_id"])
+
+            if _special_wk:
+                _excl_today = excluded_by_day.get(iso, set())
+                if _excl_today:
+                    present = [a for a in present if a["user_id"] not in _excl_today]
 
             lead_present  = [a for a in present if int(a["is_lead"] or 0)]
             staff_present = [a for a in present if not int(a["is_lead"] or 0)]
@@ -8856,7 +8904,8 @@ def _render_staffing_day(iso_date, d, plan, plan_id, slot_data,
                           team_users, absent_ids, absences,
                           overrides, accepted, u,
                           special_by_slot=None, special_whole_day=None,
-                          all_slots_special=False, consolidated_special=None) -> str:
+                          all_slots_special=False, consolidated_special=None,
+                          excluded_uids=None) -> str:
     _WD_NAMES = [t("wd.mon"), t("wd.tue"), t("wd.wed"), t("wd.thu"),
                  t("wd.fri"), t("wd.sat"), t("wd.sun")]
     prev_d   = (d - datetime.timedelta(days=1)).isoformat()
@@ -8933,7 +8982,7 @@ def _render_staffing_day(iso_date, d, plan, plan_id, slot_data,
         for sd in slot_data:
             for a in sd["present"]:
                 uid = _row_uid(a)
-                if uid in _seen_uids:
+                if uid in _seen_uids or uid in (excluded_uids or set()):
                     continue
                 _seen_uids.add(uid)
                 _cs_present.append(a)
