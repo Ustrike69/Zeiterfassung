@@ -33,7 +33,59 @@ def login():
         </div><br>
         <button class="btn" type="submit">{t("login.submit", _login_lang)}</button>
       </form>
+      <button type="button" class="btn" style="margin-top:8px;width:100%;" onclick="loginWithPasskey()">
+        🔑 Mit Passkey anmelden
+      </button>
+      <div id="passkey-login-status" class="small" style="margin-top:6px;"></div>
     </div>
+    <script>
+    async function loginWithPasskey() {{
+      const statusEl = document.getElementById('passkey-login-status');
+      try {{
+        statusEl.textContent = 'Warte auf Face ID / Fingerabdruck...';
+        const optResp = await fetch('/login/passkey/options');
+        const options = await optResp.json();
+        options.challenge = _b64ToBuf(options.challenge);
+        if (options.allowCredentials) {{
+          options.allowCredentials = options.allowCredentials.map(c => ({{...c, id: _b64ToBuf(c.id)}}));
+        }}
+        const cred = await navigator.credentials.get({{ publicKey: options }});
+        const payload = {{
+          id: cred.id,
+          rawId: _bufToB64(cred.rawId),
+          type: cred.type,
+          response: {{
+            authenticatorData: _bufToB64(cred.response.authenticatorData),
+            clientDataJSON: _bufToB64(cred.response.clientDataJSON),
+            signature: _bufToB64(cred.response.signature),
+          }},
+        }};
+        const verifyResp = await fetch('/login/passkey/verify', {{
+          method: 'POST', headers: {{'Content-Type': 'application/json'}},
+          body: JSON.stringify(payload)
+        }});
+        const result = await verifyResp.json();
+        if (result.ok) {{ window.location.href = result.redirect || '/'; }}
+        else {{ statusEl.textContent = 'Fehler: ' + (result.error || 'unbekannt'); }}
+      }} catch (e) {{
+        statusEl.textContent = 'Fehler: ' + e.message;
+      }}
+    }}
+    function _b64ToBuf(b64) {{
+      b64 = b64.replace(/-/g, '+').replace(/_/g, '/');
+      while (b64.length % 4) b64 += '=';
+      const bin = atob(b64);
+      const buf = new Uint8Array(bin.length);
+      for (let i = 0; i < bin.length; i++) buf[i] = bin.charCodeAt(i);
+      return buf.buffer;
+    }}
+    function _bufToB64(buf) {{
+      const bytes = new Uint8Array(buf);
+      let bin = '';
+      for (let i = 0; i < bytes.length; i++) bin += String.fromCharCode(bytes[i]);
+      return btoa(bin).replace(/\\+/g, '-').replace(/\\//g, '_').replace(/=+$/, '');
+    }}
+    </script>
     '''
     return render_template_string(layout("Login", body, None, APP_VERSION))
 

@@ -751,6 +751,19 @@ def init_db():
         UNIQUE(team_id, day, user_id)
     )""")
 
+    # v3.0.27.dev21 – Passkeys (WebAuthn/FIDO2) je User
+    db.execute("""CREATE TABLE IF NOT EXISTS webauthn_credentials (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+        credential_id TEXT NOT NULL UNIQUE,
+        public_key TEXT NOT NULL,
+        sign_count INTEGER NOT NULL DEFAULT 0,
+        device_name TEXT DEFAULT '',
+        created_at TEXT DEFAULT (datetime('now')),
+        last_used_at TEXT DEFAULT NULL
+    )""")
+    db.execute("CREATE INDEX IF NOT EXISTS idx_webauthn_user ON webauthn_credentials(user_id)")
+
     # v3.0.27.dev10 – Sonderoeffnungszeiten slot-genau (bestehende Installationen):
     # slot_id-Spalte ergaenzen UND den alten UNIQUE(team_id, day)-Constraint durch
     # UNIQUE(team_id, day, slot_id) ersetzen (SQLite kennt kein ALTER TABLE fuer

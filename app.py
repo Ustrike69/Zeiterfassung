@@ -36,9 +36,10 @@ from blueprints.calendar import calendar_routes_bp
 from blueprints.dev import dev_bp
 from blueprints.my_schedule import my_schedule_bp
 from blueprints.ai_assistant import ai_assistant_bp
+from blueprints.passkeys import passkeys_bp
 
 
-APP_VERSION = "v3.0.27.dev20"
+APP_VERSION = "v3.0.27.dev21"
 
 IS_DEV = os.environ.get("ZEITERFASSUNG_DEV_MODE") == "1"
 if IS_DEV:
@@ -69,6 +70,7 @@ app.register_blueprint(calendar_routes_bp)
 app.register_blueprint(dev_bp)
 app.register_blueprint(my_schedule_bp)
 app.register_blueprint(ai_assistant_bp)
+app.register_blueprint(passkeys_bp)
 
 
 @app.errorhandler(404)
@@ -5046,6 +5048,91 @@ def _render_calendar_integration_section(
     </div>"""
 
 
+def _render_passkey_section(u: dict) -> str:
+    db = connect()
+    _passkeys = db.execute(
+        "SELECT id, device_name, created_at, last_used_at FROM webauthn_credentials "
+        "WHERE user_id=? ORDER BY created_at DESC",
+        (u["id"],)
+    ).fetchall()
+    db.close()
+
+    _pk_rows = "".join(
+        f'<div style="display:flex;justify-content:space-between;align-items:center;'
+        f'padding:6px 0;border-bottom:1px solid var(--bd);">'
+        f'<span>🔑 {_html.escape(pk["device_name"])} '
+        f'<span class="small" style="color:var(--mu);">(hinzugefügt {_fmt_date_de(pk["created_at"][:10])})</span></span>'
+        f'<form method="post" action="/settings/passkeys/{pk["id"]}/delete" style="display:inline;">'
+        f'<button class="btn btn-sm danger" type="submit">Entfernen</button></form>'
+        f'</div>'
+        for pk in _passkeys
+    ) or '<p class="small" style="color:var(--mu);">Noch kein Passkey hinterlegt.</p>'
+
+    return f'''
+    <div class="acc-sub">
+      <b style="font-size:14px;">🔑 Passkeys (Face ID / Fingerabdruck)</b>
+      <p class="small" style="color:var(--mu);margin-top:4px;">
+        Mit einem Passkey meldest du dich künftig ohne Passwort per Face ID,
+        Fingerabdruck oder Sicherheitsschlüssel an.
+      </p>
+      {_pk_rows}
+      <button type="button" class="btn btn-sm primary" style="margin-top:8px;"
+              onclick="addPasskey()">+ Passkey hinzufügen</button>
+      <div id="passkey-status" class="small" style="margin-top:6px;"></div>
+    </div>
+    <script>
+    async function addPasskey() {{
+      const statusEl = document.getElementById('passkey-status');
+      try {{
+        statusEl.textContent = 'Warte auf Face ID / Fingerabdruck...';
+        const optResp = await fetch('/settings/passkeys/register/options');
+        const options = await optResp.json();
+        options.challenge = _pkB64ToBuf(options.challenge);
+        options.user.id = _pkB64ToBuf(options.user.id);
+        if (options.excludeCredentials) {{
+          options.excludeCredentials = options.excludeCredentials.map(c => ({{...c, id: _pkB64ToBuf(c.id)}}));
+        }}
+        const cred = await navigator.credentials.create({{ publicKey: options }});
+        const deviceName = prompt('Name für dieses Gerät (z.B. "iPhone von Julia"):', navigator.platform || 'Mein Gerät') || 'Mein Gerät';
+        const payload = {{
+          id: cred.id,
+          rawId: _pkBufToB64(cred.rawId),
+          type: cred.type,
+          response: {{
+            attestationObject: _pkBufToB64(cred.response.attestationObject),
+            clientDataJSON: _pkBufToB64(cred.response.clientDataJSON),
+          }},
+          device_name: deviceName,
+        }};
+        const verifyResp = await fetch('/settings/passkeys/register/verify', {{
+          method: 'POST', headers: {{'Content-Type': 'application/json'}},
+          body: JSON.stringify(payload)
+        }});
+        const result = await verifyResp.json();
+        if (result.ok) {{ location.reload(); }}
+        else {{ statusEl.textContent = 'Fehler: ' + (result.error || 'unbekannt'); }}
+      }} catch (e) {{
+        statusEl.textContent = 'Fehler: ' + e.message;
+      }}
+    }}
+    function _pkB64ToBuf(b64) {{
+      b64 = b64.replace(/-/g, '+').replace(/_/g, '/');
+      while (b64.length % 4) b64 += '=';
+      const bin = atob(b64);
+      const buf = new Uint8Array(bin.length);
+      for (let i = 0; i < bin.length; i++) buf[i] = bin.charCodeAt(i);
+      return buf.buffer;
+    }}
+    function _pkBufToB64(buf) {{
+      const bytes = new Uint8Array(buf);
+      let bin = '';
+      for (let i = 0; i < bytes.length; i++) bin += String.fromCharCode(bytes[i]);
+      return btoa(bin).replace(/\\+/g, '-').replace(/\\//g, '_').replace(/=+$/, '');
+    }}
+    </script>
+    '''
+
+
 def _render_security_accordion(u: dict, totp_enabled: bool) -> str:
     _totp_status = t('settings.two_factor_enabled') if totp_enabled else t('settings.two_factor_disabled')
     _totp_color  = "var(--ok)" if totp_enabled else "var(--mu)"
@@ -5074,7 +5161,13 @@ def _render_security_accordion(u: dict, totp_enabled: bool) -> str:
           <a class="btn btn-sm primary" href="/settings/2fa/enable">{t('settings.enable_2fa')}</a>
         </div>'''}
         <p class="small" style="color:var(--mu);margin-top:6px;">{t('settings.backup_codes_hint')}</p>
+        <p class="small" style="color:var(--mu);margin-top:6px;">
+          Empfohlene Authenticator-Apps: Google Authenticator, Microsoft
+          Authenticator, Authy, 1Password/Bitwarden (falls bereits genutzt),
+          oder der iCloud-Schlüsselbund (iPhone).
+        </p>
       </div>
+      {_render_passkey_section(u)}
       <div class="acc-sub">
         <b style="font-size:14px;">{t('settings.login_activity')}</b>
         <div style="margin-top:8px;font-size:13px;">
