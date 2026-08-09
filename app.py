@@ -38,7 +38,7 @@ from blueprints.my_schedule import my_schedule_bp
 from blueprints.ai_assistant import ai_assistant_bp
 
 
-APP_VERSION = "v3.0.27.dev15"
+APP_VERSION = "v3.0.27.dev16"
 
 IS_DEV = os.environ.get("ZEITERFASSUNG_DEV_MODE") == "1"
 if IS_DEV:
@@ -8523,6 +8523,7 @@ def _render_staffing_week(data: dict, plan_id: int) -> str:
                f"<span style='{_date_style}'>{_WD[day.weekday()]} {day.strftime('%d.%m')}</span>{_hol_hint}</th>")
 
     rows = ""
+    _special_shown_for_day = set()
     for slot_idx, entry in enumerate(data["slots"]):
         slot = entry["slot"]
         row_bg = "background:var(--bg);" if slot_idx % 2 == 0 else "background:color-mix(in srgb,var(--ca) 50%,var(--bg));"
@@ -8556,16 +8557,26 @@ def _render_staffing_week(data: dict, plan_id: int) -> str:
                     f'Sonderöffnungszeit {_cs_wk["time_from"]}–{_cs_wk["time_to"]}'
                     + (f' · {_cs_wk["note"]}' if _cs_wk.get("note") else "")
                 )
+                if day_iso not in _special_shown_for_day:
+                    _special_shown_for_day.add(day_iso)
+                    _cs_inner = (
+                        '<div style="padding:6px;border:2px solid #d97706;border-radius:6px;'
+                        'background:rgba(217,119,6,.08);text-align:center;">'
+                        '<div style="font-size:10px;font-weight:700;color:#d97706;">🕒 SONDERZEIT</div>'
+                        f'<div style="font-size:13px;font-weight:700;margin-top:2px;">'
+                        f'{_cs_wk["time_from"]}–{_cs_wk["time_to"]}</div>'
+                        '</div>'
+                    )
+                else:
+                    _cs_inner = (
+                        '<div style="height:100%;min-height:24px;border:2px solid #d97706;'
+                        'border-radius:6px;background:rgba(217,119,6,.04);"></div>'
+                    )
                 cells += (
                     f"<td style='padding:6px 10px;{_r_border}{_hol_bg}cursor:pointer;'"
                     f" onclick=\"location.href='/staffing/day?date={day_iso}&plan_id={plan_id}'\""
                     f" title=\"{_cs_wk_title}\">"
-                    f'<div style="padding:6px;border:2px solid #d97706;border-radius:6px;'
-                    f'background:rgba(217,119,6,.08);text-align:center;">'
-                    f'<div style="font-size:10px;font-weight:700;color:#d97706;">🕒 SONDERZEIT</div>'
-                    f'<div style="font-size:13px;font-weight:700;margin-top:2px;">'
-                    f'{_cs_wk["time_from"]}–{_cs_wk["time_to"]}</div>'
-                    f'</div></td>'
+                    f'{_cs_inner}</td>'
                 )
                 continue
             status    = day_data["status"]
