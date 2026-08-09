@@ -230,7 +230,6 @@ def onboarding():
           <h3>Schritt 1 – Passwort ändern</h3>
           <p class="small">Bitte ändere dein temporäres Passwort. Das neue Passwort muss die Kennwortregeln erfüllen.</p>
           <form method="post" action="/onboarding?step=1" style="display:flex;flex-direction:column;gap:10px;max-width:360px;margin-top:12px;">
-            <div><label>Aktuelles Passwort</label><input type="password" name="current_password" required autocomplete="current-password"></div>
             <div>
               <label>Neues Passwort</label>
               <input type="password" name="new_password" id="obpw-inp" required autocomplete="new-password"
@@ -513,15 +512,9 @@ def onboarding_post():
         return redirect("/onboarding?step=1")
 
     elif step == 1:
-        current_password = request.form.get("current_password") or ""
         new_password = (request.form.get("new_password") or "").strip()
         new_password2 = (request.form.get("new_password2") or "").strip()
 
-        from auth import authenticate as _auth_check
-        _, _pw_err = _auth_check(u["username"], current_password)
-        if _pw_err:
-            add_flash(t("settings.password_wrong"), "error")
-            return redirect("/onboarding?step=1")
         errs = validate_password(new_password, u.get("username") or "")
         if errs:
             add_flash(t("flash.error.password_invalid").format(errors="; ".join(errs)), "error")
