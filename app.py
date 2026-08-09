@@ -38,7 +38,7 @@ from blueprints.my_schedule import my_schedule_bp
 from blueprints.ai_assistant import ai_assistant_bp
 
 
-APP_VERSION = "v3.0.27.dev19"
+APP_VERSION = "v3.0.27.dev20"
 
 IS_DEV = os.environ.get("ZEITERFASSUNG_DEV_MODE") == "1"
 if IS_DEV:
@@ -1925,6 +1925,36 @@ def _special_opening_cap_minutes(user_id: int, iso_day: str):
     return min(caps) if caps else None
 
 
+def _special_opening_actual_minutes(user_id: int, iso_day: str):
+    """Liefert die tatsächliche Sonderöffnungszeit-Fensterdauer in
+    Minuten für den Tag, falls eine Sonderöffnungszeit für ein Team des
+    Users existiert — unabhängig vom hours_mode (im Gegensatz zu
+    _special_opening_cap_minutes, das nur bei 'adjust' greift). Gibt
+    None zurück wenn keine Sonderöffnungszeit vorliegt."""
+    db = connect()
+    try:
+        rows = db.execute("""
+            SELECT s.time_from, s.time_to FROM special_opening_hours s
+            JOIN user_teams ut ON ut.team_id=s.team_id
+            WHERE ut.user_id=? AND s.day=?
+        """, (user_id, iso_day)).fetchall()
+    except Exception:
+        return None
+    finally:
+        db.close()
+    if not rows:
+        return None
+    durations = []
+    for r in rows:
+        try:
+            hf, mf = map(int, r["time_from"].split(":"))
+            ht, mt = map(int, r["time_to"].split(":"))
+            durations.append(max(0, (ht * 60 + mt) - (hf * 60 + mf)))
+        except Exception:
+            pass
+    return min(durations) if durations else None
+
+
 def _expected_minutes_for_day(user_id: int, iso_day: str) -> int:
     base = _expected_minutes_for_day_base(user_id, iso_day)
     if base <= 0:
@@ -3545,6 +3575,9 @@ def _actual_minutes_for_day(user_id: int, iso_day: str) -> int:
                 _ts = _get_user_team_settings(user_id)
                 _vf = _ts.get("time_tracking_mode_valid_from")
                 if _ts["time_tracking_mode"] == "deviation" and (not _vf or iso_day >= _vf):
+                    _special_actual = _special_opening_actual_minutes(user_id, iso_day)
+                    if _special_actual is not None:
+                        return _special_actual
                     return _expected_minutes_for_day(user_id, iso_day)
             total = 0
             for r in rows:

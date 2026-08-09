@@ -22,7 +22,8 @@ def day_detail(day: str):
                       _get_weekend_exception, _is_day_locked, _is_holiday,
                       _is_weekend, _minutes_from_hhmm, _timepicker_datalist,
                       _date_input, _time_input,
-                      _business_trip_section, _get_user_team_settings, _get_day_blocks)
+                      _business_trip_section, _get_user_team_settings, _get_day_blocks,
+                      _special_opening_actual_minutes)
     bootstrap()
     u = current_user()
     if u and u.get("admin_only"):
@@ -75,13 +76,24 @@ def day_detail(day: str):
         )
 
     _is_auto_day = _deviation_mode and not blocks
+    _special_today = _special_opening_actual_minutes(u["id"], day) if _is_auto_day else None
+
     _auto_hint = ""
     if _is_auto_day:
-        _auto_hint = (
-            '<div style="padding:8px 12px;background:var(--sf);border:1px solid var(--bd);'
-            'border-radius:6px;font-size:12px;color:var(--mu);margin-bottom:8px;">'
-            'ℹ️ Kein manueller Eintrag — Sollzeit wurde automatisch übernommen.</div>'
-        )
+        if _special_today is not None:
+            _auto_hint = (
+                '<div style="padding:8px 12px;background:rgba(217,119,6,.08);'
+                'border:1px solid #d97706;border-radius:6px;font-size:12px;'
+                'color:#d97706;margin-bottom:8px;">'
+                f'🕒 Kein manueller Eintrag — wegen Sonderöffnungszeit wurden '
+                f'{_fmt_minutes(_special_today)} automatisch übernommen.</div>'
+            )
+        else:
+            _auto_hint = (
+                '<div style="padding:8px 12px;background:var(--sf);border:1px solid var(--bd);'
+                'border-radius:6px;font-size:12px;color:var(--mu);margin-bottom:8px;">'
+                'ℹ️ Kein manueller Eintrag — Sollzeit wurde automatisch übernommen.</div>'
+            )
 
     total = 0
     for b in blocks:
