@@ -1118,6 +1118,10 @@ def index():
         </a>
         '''
 
+    _swap_btn = ""
+    if _user_has_team_plan(u["id"]):
+        _swap_btn = '<a class="btn btn-lg" href="/staffing/swaps" style="flex:1;text-align:center;min-width:140px;">🔄 Dienst-Tausch</a>'
+
     _trips_btn = ""
     if _get_user_team_settings(u["id"])["business_trips_enabled"]:
         _trips_btn = f'''
@@ -1161,6 +1165,7 @@ def index():
         {t("dashboard.calendar")}
       </a>
       {_staffing_dash_btn}
+      {_swap_btn}
       {_team_cal_btn}
       <a class="btn btn-lg" href="/my-schedule"
          style="flex:1;text-align:center;min-width:140px;">

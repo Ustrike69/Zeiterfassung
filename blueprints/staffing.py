@@ -115,6 +115,13 @@ def staffing_day_view():
                 (plan["team_id"], iso_date)
             ).fetchall()
         }
+
+        _slot_excl_map = {}
+        for r in db.execute(
+            "SELECT slot_id, user_id FROM staffing_slot_exclusions WHERE plan_id=? AND iso_date=?",
+            (plan_id, iso_date)
+        ).fetchall():
+            _slot_excl_map.setdefault(r["slot_id"], set()).add(r["user_id"])
     finally:
         db.close()
 
@@ -132,8 +139,10 @@ def staffing_day_view():
         _tf, _tt = slot["time_from"], slot["time_to"]
         if _special:
             _tf, _tt = _special["time_from"], _special["time_to"]
+        _slot_excluded = _slot_excl_map.get(slot["id"], set())
         present = [a for a in assigned
                    if a["user_id"] not in absent_ids
+                   and a["user_id"] not in _slot_excluded
                    and (not (_tf and _tt) or _user_works_in_slot(a["user_id"], iso_date, _tf, _tt))
                   ] + list(override_users)
         absent_in_slot = [a for a in assigned if a["user_id"] in absent_ids]
@@ -428,5 +437,168 @@ def staffing_conflict_resolve(conflict_id: int):
     db.commit()
     db.close()
     return redirect(url_for("staffing.staffing_conflicts_list"))
+
+
+# ── Dienst-Tausch ─────────────────────────────────────────────────────────
+
+@staffing_bp.get("/staffing/swaps")
+@login_required
+def shift_swaps_list():
+    from app import bootstrap, layout, flash_html, APP_VERSION, _fmt_date_de
+    from flask import render_template_string
+    import html as _html
+    bootstrap()
+    u = current_user()
+
+    db = connect()
+    # Eigene angefragte Tausche
+    my_requests = db.execute("""
+        SELECT sw.*, ss.label as slot_label, sp.name as plan_name,
+               tu.username as target_username, tu.display_name as target_display_name
+        FROM shift_swaps sw
+        JOIN staffing_slots ss ON ss.id=sw.slot_id
+        JOIN staffing_plans sp ON sp.id=sw.plan_id
+        LEFT JOIN users tu ON tu.id=sw.target_user_id
+        WHERE sw.requester_user_id=? AND sw.status='pending'
+        ORDER BY sw.iso_date
+    """, (u["id"],)).fetchall()
+
+    # Offene Anfragen (an mich gerichtet ODER offen fürs Team, dessen Mitglied ich bin)
+    my_team_ids = {r["team_id"] for r in db.execute(
+        "SELECT team_id FROM user_teams WHERE user_id=?", (u["id"],)
+    ).fetchall()}
+    _team_ph = ",".join("?" * len(my_team_ids)) if my_team_ids else "0"
+    incoming = db.execute(f"""
+        SELECT sw.*, ss.label as slot_label, sp.name as plan_name, sp.team_id,
+               ru.username as requester_username, ru.display_name as requester_display_name
+        FROM shift_swaps sw
+        JOIN staffing_slots ss ON ss.id=sw.slot_id
+        JOIN staffing_plans sp ON sp.id=sw.plan_id
+        JOIN users ru ON ru.id=sw.requester_user_id
+        WHERE sw.status='pending' AND sw.requester_user_id != ?
+          AND (sw.target_user_id=? OR (sw.target_user_id IS NULL AND sp.team_id IN ({_team_ph})))
+        ORDER BY sw.iso_date
+    """, (u["id"], u["id"], *my_team_ids)).fetchall()
+    db.close()
+
+    def _swap_row(s, is_incoming):
+        _who = _html.escape(s["requester_display_name"] or s["requester_username"]) if is_incoming else \
+               (f'an {_html.escape(s["target_display_name"] or s["target_username"])}' if s["target_user_id"] else "offen für alle")
+        _btn = (
+            f'<form method="post" action="/staffing/swaps/{s["id"]}/accept" style="display:inline;">'
+            f'<button class="btn btn-sm primary" type="submit">Annehmen</button></form>'
+            if is_incoming else
+            f'<form method="post" action="/staffing/swaps/{s["id"]}/cancel" style="display:inline;">'
+            f'<button class="btn btn-sm danger" type="submit">Zurückziehen</button></form>'
+        )
+        return (
+            f'<div style="padding:8px 0;border-bottom:1px solid var(--bd);display:flex;'
+            f'justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px;">'
+            f'<span>{_fmt_date_de(s["iso_date"])} · {_html.escape(s["slot_label"])} · {_who}'
+            f'{" · " + _html.escape(s["note"]) if s["note"] else ""}</span>'
+            f'{_btn}</div>'
+        )
+
+    _my_html = "".join(_swap_row(s, False) for s in my_requests) or \
+        '<p class="small" style="color:var(--mu);">Keine eigenen Tauschanfragen.</p>'
+    _in_html = "".join(_swap_row(s, True) for s in incoming) or \
+        '<p class="small" style="color:var(--mu);">Keine offenen Anfragen an dich.</p>'
+
+    body = f"""
+    {flash_html()}
+    <div class="card">
+      <h3 style="margin-top:0;">🔄 Dienst-Tausch</h3>
+      <b style="font-size:13px;">An dich gerichtete / offene Anfragen</b>
+      <div style="margin:8px 0 16px;">{_in_html}</div>
+      <b style="font-size:13px;">Deine eigenen Anfragen</b>
+      <div style="margin-top:8px;">{_my_html}</div>
+    </div>
+    """
+    return render_template_string(layout("Dienst-Tausch", body, u, APP_VERSION))
+
+
+@staffing_bp.post("/staffing/swaps/request")
+@login_required
+def shift_swap_request():
+    from app import bootstrap, add_flash
+    bootstrap()
+    u = current_user()
+    plan_id = request.form.get("plan_id", type=int)
+    slot_id = request.form.get("slot_id", type=int)
+    iso_date = request.form.get("iso_date", "")
+    target_user_id = request.form.get("target_user_id", type=int)
+    note = (request.form.get("note") or "").strip()
+
+    if not (plan_id and slot_id and iso_date):
+        add_flash("Ungültige Anfrage.", "error")
+        return redirect(request.referrer or "/staffing/swaps")
+
+    db = connect()
+    db.execute("""
+        INSERT INTO shift_swaps (plan_id, slot_id, iso_date, requester_user_id, target_user_id, note)
+        VALUES (?,?,?,?,?,?)
+    """, (plan_id, slot_id, iso_date, u["id"], target_user_id, note))
+    db.commit()
+    db.close()
+    add_flash("Tauschanfrage erstellt.", "success")
+    return redirect("/staffing/swaps")
+
+
+@staffing_bp.post("/staffing/swaps/<int:swap_id>/accept")
+@login_required
+def shift_swap_accept(swap_id: int):
+    from app import bootstrap, add_flash
+    from flask import abort
+    bootstrap()
+    u = current_user()
+
+    db = connect()
+    sw = db.execute("SELECT * FROM shift_swaps WHERE id=? AND status='pending'", (swap_id,)).fetchone()
+    if not sw:
+        db.close()
+        add_flash("Tauschanfrage nicht mehr verfügbar.", "error")
+        return redirect("/staffing/swaps")
+    if sw["target_user_id"] and sw["target_user_id"] != u["id"]:
+        db.close()
+        abort(403)
+
+    # Ursprünglichen Mitarbeiter für diesen Slot/Tag ausschließen
+    db.execute("""
+        INSERT OR IGNORE INTO staffing_slot_exclusions (plan_id, slot_id, iso_date, user_id, reason)
+        VALUES (?,?,?,?,'swap')
+    """, (sw["plan_id"], sw["slot_id"], sw["iso_date"], sw["requester_user_id"]))
+
+    # Annehmenden Mitarbeiter zuweisen
+    db.execute("""
+        INSERT OR IGNORE INTO staffing_overrides
+        (plan_id, slot_id, user_id, iso_date, status, note, created_by)
+        VALUES (?,?,?,?,'assigned','Dienst-Tausch',?)
+    """, (sw["plan_id"], sw["slot_id"], u["id"], sw["iso_date"], u["id"]))
+
+    db.execute(
+        "UPDATE shift_swaps SET status='accepted', resolved_at=datetime('now'), resolved_by=? WHERE id=?",
+        (u["id"], swap_id)
+    )
+    db.commit()
+    db.close()
+    add_flash("Tausch übernommen — du bist jetzt für diese Schicht eingeteilt.", "success")
+    return redirect("/staffing/swaps")
+
+
+@staffing_bp.post("/staffing/swaps/<int:swap_id>/cancel")
+@login_required
+def shift_swap_cancel(swap_id: int):
+    from app import bootstrap, add_flash
+    bootstrap()
+    u = current_user()
+    db = connect()
+    sw = db.execute("SELECT id FROM shift_swaps WHERE id=? AND requester_user_id=? AND status='pending'",
+                     (swap_id, u["id"])).fetchone()
+    if sw:
+        db.execute("UPDATE shift_swaps SET status='cancelled', resolved_at=datetime('now') WHERE id=?", (swap_id,))
+        db.commit()
+        add_flash("Tauschanfrage zurückgezogen.", "success")
+    db.close()
+    return redirect("/staffing/swaps")
 
 

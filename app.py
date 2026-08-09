@@ -39,7 +39,7 @@ from blueprints.ai_assistant import ai_assistant_bp
 from blueprints.passkeys import passkeys_bp
 
 
-APP_VERSION = "v3.0.27.dev23"
+APP_VERSION = "v3.0.27.dev24"
 
 IS_DEV = os.environ.get("ZEITERFASSUNG_DEV_MODE") == "1"
 if IS_DEV:
@@ -8382,6 +8382,19 @@ def _get_staffing_week_data(plan_id: int) -> dict:
     except Exception:
         pass
 
+    # Manuell ausgeschlossene User pro Slot+Tag (staffing_slot_exclusions,
+    # u.a. für Dienst-Tausch: ursprünglicher Mitarbeiter wird ausgeschlossen)
+    slot_excluded_by_day = {}
+    try:
+        for _sx in db.execute(
+            "SELECT slot_id, iso_date, user_id FROM staffing_slot_exclusions "
+            "WHERE plan_id=? AND iso_date BETWEEN ? AND ?",
+            (plan_id, days[0].isoformat(), days[-1].isoformat())
+        ).fetchall():
+            slot_excluded_by_day.setdefault((_sx["slot_id"], _sx["iso_date"]), set()).add(_sx["user_id"])
+    except Exception:
+        pass
+
     db.close()
 
     _voc_cache_w: dict = {}
@@ -8421,10 +8434,13 @@ def _get_staffing_week_data(plan_id: int) -> dict:
             if _special_wk:
                 tf, tt = _special_wk["time_from"], _special_wk["time_to"]
             assigned_list = assign_map.get(slot["id"], [])
+            _slot_excl_today = slot_excluded_by_day.get((slot["id"], iso), set())
             present = []
             absent  = []
             for a in assigned_list:
                 uid = a["user_id"]
+                if uid in _slot_excl_today:
+                    continue
                 if is_absent(uid, iso):
                     absent.append(a)
                 elif tf and tt:
@@ -9238,6 +9254,14 @@ def _render_staffing_day(iso_date, d, plan, plan_id, slot_data,
 
         def _present_row(a):
             _uc_bg, _uc_tx = _staffing_user_color(_row_uid(a))
+            _swap_link = ""
+            if _row_uid(a) == u["id"]:
+                _swap_link = (
+                    f'<button type="button" class="btn btn-sm" style="margin-left:6px;padding:1px 6px;font-size:10px;" '
+                    f'onclick="var el=document.getElementById(\'swap-form-{sid}\');'
+                    f'el.style.display=el.style.display===\'none\'?\'block\':\'none\';">'
+                    f'🔄 Tausch anfragen</button>'
+                )
             return (
                 '<div style="padding:3px 0;display:flex;align-items:center;gap:6px;">'
                 f'<span style="background:{_uc_bg};color:{_uc_tx};border-radius:3px;'
@@ -9246,6 +9270,7 @@ def _render_staffing_day(iso_date, d, plan, plan_id, slot_data,
                 + '<span style="color:#16a34a;font-size:12px;">✓</span>'
                 + (' <span style="font-size:10px;color:#a855f7;">⭐ Sonder</span>'
                    if _row_has(a, "iso_date") else "")
+                + _swap_link
                 + '</div>'
             )
 
@@ -9270,6 +9295,25 @@ def _render_staffing_day(iso_date, d, plan, plan_id, slot_data,
                 + _staff_rows_html
             )
         present_rows = "".join(_sections) or '<div style="color:var(--mu);font-size:12px;">–</div>'
+
+        _swap_form_html = ""
+        if any(_row_uid(a) == u["id"] for a in sd["present"]):
+            _swap_target_opts = '<option value="">Offen für alle im Team</option>' + "".join(
+                f'<option value="{tu["id"]}">{_html.escape(tu["display_name"] or tu["username"])}</option>'
+                for tu in team_users if tu["id"] != u["id"]
+            )
+            _swap_form_html = f'''
+            <div id="swap-form-{sid}" style="display:none;margin-top:6px;padding:8px;background:var(--bg);border-radius:6px;">
+              <form method="post" action="/staffing/swaps/request">
+                <input type="hidden" name="plan_id" value="{plan_id}">
+                <input type="hidden" name="slot_id" value="{sid}">
+                <input type="hidden" name="iso_date" value="{iso_date}">
+                <label class="small">An:</label>
+                <select name="target_user_id" style="font-size:12px;">{_swap_target_opts}</select>
+                <button class="btn btn-sm primary" type="submit" style="margin-top:4px;">Anfragen</button>
+              </form>
+            </div>
+            '''
 
         absent_rows = "".join(
             '<div style="padding:3px 0;display:flex;align-items:center;gap:6px;">'
@@ -9376,6 +9420,7 @@ def _render_staffing_day(iso_date, d, plan, plan_id, slot_data,
             f'<div class="staff-section">'
             f'<div class="staff-section-hdr">✅ {_lbl_present} ({count})</div>'
             f'{present_rows}</div>'
+            f'{_swap_form_html}'
             f'{absent_section}'
             f'{override_form}'
             f'</div>'

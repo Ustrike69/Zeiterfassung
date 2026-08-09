@@ -764,6 +764,37 @@ def init_db():
     )""")
     db.execute("CREATE INDEX IF NOT EXISTS idx_webauthn_user ON webauthn_credentials(user_id)")
 
+    # v3.0.27.dev24 – Dienst-Tausch zwischen Mitarbeitern
+    db.execute("""CREATE TABLE IF NOT EXISTS shift_swaps (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        plan_id INTEGER NOT NULL REFERENCES staffing_plans(id) ON DELETE CASCADE,
+        slot_id INTEGER NOT NULL REFERENCES staffing_slots(id) ON DELETE CASCADE,
+        iso_date TEXT NOT NULL,
+        requester_user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+        target_user_id INTEGER REFERENCES users(id) ON DELETE CASCADE,
+        status TEXT NOT NULL DEFAULT 'pending',
+        note TEXT DEFAULT '',
+        created_at TEXT DEFAULT (datetime('now')),
+        resolved_at TEXT DEFAULT NULL,
+        resolved_by INTEGER REFERENCES users(id)
+    )""")
+    db.execute("CREATE INDEX IF NOT EXISTS idx_shift_swaps_status ON shift_swaps(status, iso_date)")
+
+    # generischer Ausschluss einzelner Slot+Tag+User-Kombinationen (u.a. für
+    # Dienst-Tausch: ursprünglicher Mitarbeiter wird für den getauschten
+    # Slot/Tag ausgeschlossen) — im Unterschied zu special_hours_exclusions,
+    # das sich auf ganze Team-Tage bezieht
+    db.execute("""CREATE TABLE IF NOT EXISTS staffing_slot_exclusions (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        plan_id INTEGER NOT NULL REFERENCES staffing_plans(id) ON DELETE CASCADE,
+        slot_id INTEGER NOT NULL REFERENCES staffing_slots(id) ON DELETE CASCADE,
+        iso_date TEXT NOT NULL,
+        user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+        reason TEXT DEFAULT 'swap',
+        created_at TEXT DEFAULT (datetime('now')),
+        UNIQUE(plan_id, slot_id, iso_date, user_id)
+    )""")
+
     # v3.0.27.dev10 – Sonderoeffnungszeiten slot-genau (bestehende Installationen):
     # slot_id-Spalte ergaenzen UND den alten UNIQUE(team_id, day)-Constraint durch
     # UNIQUE(team_id, day, slot_id) ersetzen (SQLite kennt kein ALTER TABLE fuer
