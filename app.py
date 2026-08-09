@@ -38,7 +38,7 @@ from blueprints.my_schedule import my_schedule_bp
 from blueprints.ai_assistant import ai_assistant_bp
 
 
-APP_VERSION = "v3.0.27.dev18"
+APP_VERSION = "v3.0.27.dev19"
 
 IS_DEV = os.environ.get("ZEITERFASSUNG_DEV_MODE") == "1"
 if IS_DEV:
@@ -8581,7 +8581,6 @@ def _render_staffing_week(data: dict, plan_id: int) -> str:
                f"<span style='{_date_style}'>{_WD[day.weekday()]} {day.strftime('%d.%m')}</span>{_hol_hint}</th>")
 
     rows = ""
-    _special_shown_for_day = set()
     for slot_idx, entry in enumerate(data["slots"]):
         slot = entry["slot"]
         row_bg = "background:var(--bg);" if slot_idx % 2 == 0 else "background:color-mix(in srgb,var(--ca) 50%,var(--bg));"
@@ -8615,21 +8614,14 @@ def _render_staffing_week(data: dict, plan_id: int) -> str:
                     f'Sonderöffnungszeit {_cs_wk["time_from"]}–{_cs_wk["time_to"]}'
                     + (f' · {_cs_wk["note"]}' if _cs_wk.get("note") else "")
                 )
-                if day_iso not in _special_shown_for_day:
-                    _special_shown_for_day.add(day_iso)
-                    _cs_inner = (
-                        '<div style="padding:6px;border:2px solid #d97706;border-radius:6px;'
-                        'background:rgba(217,119,6,.08);text-align:center;">'
-                        '<div style="font-size:10px;font-weight:700;color:#d97706;">🕒 SONDERZEIT</div>'
-                        f'<div style="font-size:13px;font-weight:700;margin-top:2px;">'
-                        f'{_cs_wk["time_from"]}–{_cs_wk["time_to"]}</div>'
-                        '</div>'
-                    )
-                else:
-                    _cs_inner = (
-                        '<div style="height:100%;min-height:24px;border:2px solid #d97706;'
-                        'border-radius:6px;background:rgba(217,119,6,.04);"></div>'
-                    )
+                _cs_inner = (
+                    '<div style="padding:6px;border:2px solid #d97706;border-radius:6px;'
+                    'background:rgba(217,119,6,.08);text-align:center;height:100%;'
+                    'display:flex;align-items:center;justify-content:center;">'
+                    '<div style="font-size:10px;font-weight:700;color:#d97706;">'
+                    '🕒 Sonderöffnungszeit<br><span style="font-weight:400;">Details in Tagesansicht</span></div>'
+                    '</div>'
+                )
                 cells += (
                     f"<td style='padding:6px 10px;{_r_border}{_hol_bg}cursor:pointer;'"
                     f" onclick=\"location.href='/staffing/day?date={day_iso}&plan_id={plan_id}'\""
@@ -8803,20 +8795,27 @@ def _render_staffing_month(data: dict, plan_id: int) -> str:
             if iso in special_days else ""
         )
 
-        slot_lines = ""
-        for s in day_data["slots"]:
-            slot_lines += (
-                f'<div style="font-size:10px;line-height:1.6;white-space:nowrap;'
-                f'color:{_slot_badge_color(s["status"])};font-weight:600;">'
-                f'{_html.escape(s["label"])} '
-                f'{s["count"]}/{s["min_staff"]} {_SI[s["status"]]}'
-                f'</div>'
+        _is_special_day_cell = iso in data.get("special_days", set())
+        if _is_special_day_cell:
+            slot_lines = (
+                '<div style="font-size:10px;font-weight:700;color:#d97706;'
+                'white-space:nowrap;">🕒 Sonderöffnungszeit</div>'
             )
-            if s.get("lead_missing"):
+        else:
+            slot_lines = ""
+            for s in day_data["slots"]:
                 slot_lines += (
-                    f'<div style="font-size:9px;color:#dc2626;white-space:nowrap;">'
-                    f'⚠️ Kein {_html.escape(lead_label)}</div>'
+                    f'<div style="font-size:10px;line-height:1.6;white-space:nowrap;'
+                    f'color:{_slot_badge_color(s["status"])};font-weight:600;">'
+                    f'{_html.escape(s["label"])} '
+                    f'{s["count"]}/{s["min_staff"]} {_SI[s["status"]]}'
+                    f'</div>'
                 )
+                if s.get("lead_missing"):
+                    slot_lines += (
+                        f'<div style="font-size:9px;color:#dc2626;white-space:nowrap;">'
+                        f'⚠️ Kein {_html.escape(lead_label)}</div>'
+                    )
         tds.append(
             f'<td style="padding:4px;vertical-align:top;cursor:pointer;position:relative;{border}{bg}{today_ol}'
             f"min-width:72px;\" onclick=\"location.href='/staffing/day?date={iso}&plan_id={plan_id}'\">"
