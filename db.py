@@ -780,6 +780,19 @@ def init_db():
     )""")
     db.execute("CREATE INDEX IF NOT EXISTS idx_shift_swaps_status ON shift_swaps(status, iso_date)")
 
+    # v3.0.28.dev6 – Ueberstundenabbau-Anfrage (team_admin an Mitarbeiter)
+    db.execute("""CREATE TABLE IF NOT EXISTS overtime_reduction_requests (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+        day TEXT NOT NULL,
+        requested_by INTEGER NOT NULL REFERENCES users(id),
+        status TEXT NOT NULL DEFAULT 'pending',
+        note TEXT DEFAULT '',
+        created_at TEXT DEFAULT (datetime('now')),
+        resolved_at TEXT DEFAULT NULL
+    )""")
+    db.execute("CREATE INDEX IF NOT EXISTS idx_ot_reduction_user ON overtime_reduction_requests(user_id, status)")
+
     # generischer Ausschluss einzelner Slot+Tag+User-Kombinationen (u.a. für
     # Dienst-Tausch: ursprünglicher Mitarbeiter wird für den getauschten
     # Slot/Tag ausgeschlossen) — im Unterschied zu special_hours_exclusions,

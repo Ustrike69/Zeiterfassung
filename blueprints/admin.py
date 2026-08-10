@@ -1741,6 +1741,14 @@ def admin_users_edit(user_id: int):
         <a href="/admin/users/{user_id}/time-history" class="btn btn-sm">🕐 Historie</a>
       </div>
     </div>
+
+    <!-- Ueberstundenabbau-Anfrage -->
+    <div class="card">
+      <div style="display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap;">
+        <h3 style="margin:0;">⏱️ Überstundenabbau</h3>
+        <a href="/admin/users/{user_id}/overtime-reduction" class="btn btn-sm">⏱️ Überstundenabbau anfragen</a>
+      </div>
+    </div>
     '''
     return render_template_string(layout(f"{t('admin.title')}: {t('admin.edit_user')}", body, u, APP_VERSION))
 
@@ -1959,6 +1967,93 @@ def admin_users_edit_post(user_id: int):
         return redirect(f"/admin/users/{user_id}/edit#vacation")
 
     add_flash(t("admin.user_saved"), "success")
+    return redirect(f"/admin/users/{user_id}/edit")
+
+
+@admin_bp.get("/admin/users/<int:user_id>/overtime-reduction")
+@timemanager_required
+def admin_overtime_reduction_form(user_id: int):
+    from app import bootstrap, layout, flash_html, APP_VERSION, _calc_balance_end_at, _fmt_minutes_signed
+    import html as _html, datetime
+    bootstrap()
+    u = current_user()
+    if is_team_admin(u):
+        from app import _get_visible_user_ids
+        _visible = _get_visible_user_ids(u)
+        if _visible is not None and user_id not in _visible:
+            abort(403)
+
+    db = connect()
+    target = db.execute("SELECT id, username, display_name FROM users WHERE id=?", (user_id,)).fetchone()
+    db.close()
+    if not target:
+        abort(404)
+
+    balance = _calc_balance_end_at(user_id, datetime.date.today().isoformat())
+    name = _html.escape(target["display_name"] or target["username"])
+    body = f"""
+    {flash_html()}
+    <div class="card" style="max-width:420px;">
+      <h3 style="margin-top:0;">⏱️ Überstundenabbau anfragen — {name}</h3>
+      <p class="small" style="color:var(--mu);">
+        Aktueller Stundensaldo: <b>{_fmt_minutes_signed(balance)}</b>
+      </p>
+      <form method="post" action="/admin/users/{user_id}/overtime-reduction">
+        <div style="margin-bottom:10px;">
+          <label>Tag</label><br>
+          <input type="date" name="day" required>
+        </div>
+        <div style="margin-bottom:14px;">
+          <label>Notiz (optional)</label><br>
+          <input type="text" name="note" placeholder="z.B. Grund/Kontext" style="width:100%;">
+        </div>
+        <button class="btn primary" type="submit">Anfrage senden</button>
+        <a class="btn" href="/admin/users/{user_id}/edit">Abbrechen</a>
+      </form>
+    </div>
+    """
+    return render_template_string(layout("Überstundenabbau anfragen", body, u, APP_VERSION))
+
+
+@admin_bp.post("/admin/users/<int:user_id>/overtime-reduction")
+@timemanager_required
+def admin_overtime_reduction_send(user_id: int):
+    from app import bootstrap, add_flash, _send_mail_simple, _get_base_url, _feature_enabled
+    bootstrap()
+    u = current_user()
+    if is_team_admin(u):
+        from app import _get_visible_user_ids
+        _visible = _get_visible_user_ids(u)
+        if _visible is not None and user_id not in _visible:
+            abort(403)
+
+    day = (request.form.get("day") or "").strip()
+    note = (request.form.get("note") or "").strip()
+    if not day:
+        add_flash("Bitte ein Datum angeben.", "error")
+        return redirect(f"/admin/users/{user_id}/overtime-reduction")
+
+    db = connect()
+    db.execute("""
+        INSERT INTO overtime_reduction_requests (user_id, day, requested_by, note)
+        VALUES (?,?,?,?)
+    """, (user_id, day, u["id"], note))
+    db.commit()
+    target = db.execute("SELECT username, display_name, email FROM users WHERE id=?", (user_id,)).fetchone()
+    db.close()
+
+    if target and target["email"] and _feature_enabled("email_notifications"):
+        try:
+            _send_mail_simple(
+                target["email"],
+                "Überstundenabbau-Anfrage",
+                f"Es wurde für dich eine Überstundenabbau-Anfrage für den {day} erstellt. "
+                f"Bitte im Dienst-Tausch-Bereich der App bestätigen oder ablehnen: {_get_base_url()}/staffing/swaps"
+            )
+        except Exception:
+            pass
+
+    add_flash("Überstundenabbau-Anfrage gesendet.", "success")
     return redirect(f"/admin/users/{user_id}/edit")
 
 

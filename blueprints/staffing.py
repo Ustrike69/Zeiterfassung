@@ -602,3 +602,53 @@ def shift_swap_cancel(swap_id: int):
     return redirect("/staffing/swaps")
 
 
+@staffing_bp.post("/staffing/swaps/overtime/<int:req_id>/accept")
+@login_required
+def overtime_reduction_accept(req_id: int):
+    from app import bootstrap, add_flash
+    bootstrap()
+    u = current_user()
+    db = connect()
+    req = db.execute(
+        "SELECT * FROM overtime_reduction_requests WHERE id=? AND user_id=? AND status='pending'",
+        (req_id, u["id"])
+    ).fetchone()
+    if not req:
+        db.close()
+        add_flash("Anfrage nicht mehr verfügbar.", "error")
+        return redirect("/staffing/swaps")
+
+    flextag_type = db.execute("SELECT id FROM absence_types WHERE name='Flextag'").fetchone()
+    if flextag_type:
+        db.execute("""
+            INSERT INTO absences (user_id, type_id, date_from, date_to, comment, created_at)
+            VALUES (?,?,?,?,?,datetime('now'))
+        """, (u["id"], flextag_type["id"], req["day"], req["day"], "Überstundenabbau (Anfrage angenommen)"))
+    db.execute(
+        "UPDATE overtime_reduction_requests SET status='accepted', resolved_at=datetime('now') WHERE id=?",
+        (req_id,)
+    )
+    db.commit()
+    db.close()
+    add_flash("Überstundenabbau gebucht — Flextag für diesen Tag eingetragen.", "success")
+    return redirect("/staffing/swaps")
+
+
+@staffing_bp.post("/staffing/swaps/overtime/<int:req_id>/decline")
+@login_required
+def overtime_reduction_decline(req_id: int):
+    from app import bootstrap, add_flash
+    bootstrap()
+    u = current_user()
+    db = connect()
+    db.execute(
+        "UPDATE overtime_reduction_requests SET status='declined', resolved_at=datetime('now') "
+        "WHERE id=? AND user_id=? AND status='pending'",
+        (req_id, u["id"])
+    )
+    db.commit()
+    db.close()
+    add_flash("Anfrage abgelehnt.", "success")
+    return redirect("/staffing/swaps")
+
+
