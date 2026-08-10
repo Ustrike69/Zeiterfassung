@@ -135,7 +135,7 @@ def _get_user_by_username(username: str) -> "dict | None":
     db = connect()
     try:
         r = db.execute(
-            "SELECT id, username, display_name FROM users WHERE username=? AND is_active=1",
+            "SELECT id, username, display_name FROM users WHERE LOWER(username)=LOWER(?) AND is_active=1",
             (username,),
         ).fetchone()
         return dict(r) if r else None
@@ -2506,74 +2506,35 @@ async def cmd_rente(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
     if uid is None:
         await update.message.reply_text("Kein Benutzer verknüpft. Bitte zuerst /start.")
         return
-    db = connect()
-    try:
-        row = db.execute("SELECT birth_date, retirement_age FROM users WHERE id=?", (uid,)).fetchone()
-    finally:
-        db.close()
-    if not row or not row["birth_date"]:
+
+    from blueprints.core import _calc_retirement
+    result = _calc_retirement(uid)
+
+    if result is None:
         await update.message.reply_text(
             "Kein Geburtsdatum hinterlegt. Bitte in den Einstellungen (Persönliche Einstellungen) eintragen."
         )
         return
-    try:
-        bd = datetime.date.fromisoformat(row["birth_date"])
-    except (ValueError, TypeError):
-        await update.message.reply_text("Ungültiges Geburtsdatum in den Einstellungen.")
-        return
-    age = int(row["retirement_age"] or 67)
-    try:
-        ret_date = bd.replace(year=bd.year + age)
-    except ValueError:
-        ret_date = bd.replace(year=bd.year + age, day=28)
-    today = datetime.date.today()
-    delta = ret_date - today
-    cal_days = delta.days
-    if cal_days <= 0:
-        ret_de = ret_date.strftime("%d.%m.%Y")
+
+    ret_date = datetime.date.fromisoformat(result["retirement_date"])
+    ret_de = ret_date.strftime("%d.%m.%Y")
+
+    if result["retired"]:
         await update.message.reply_text(f"🎉 Du bist seit {ret_de} im Rentenalter!")
         return
-    weeks = cal_days // 7
-    years = 0
-    months = 0
-    d = today
-    while True:
-        try:
-            nxt = d.replace(year=d.year + 1)
-        except ValueError:
-            nxt = d.replace(year=d.year + 1, day=28)
-        if nxt > ret_date:
-            break
-        years += 1
-        d = nxt
-    while True:
-        m = d.month + 1
-        y = d.year + (1 if m > 12 else 0)
-        m = m if m <= 12 else 1
-        try:
-            nxt = d.replace(year=y, month=m)
-        except ValueError:
-            nxt = d.replace(year=y, month=m, day=28)
-        if nxt > ret_date:
-            break
-        months += 1
-        d = nxt
-    rem_days = (ret_date - d).days
-    full_weeks = cal_days // 7
-    extra = cal_days % 7
-    start_dow = today.weekday()
-    net_workdays = full_weeks * 5
-    for i in range(extra):
-        if (start_dow + i) % 7 < 5:
-            net_workdays += 1
-    ret_de = ret_date.strftime("%d.%m.%Y")
+
+    reform_note = (
+        "\n\n_* Rentenalter nach geplanter Rentenreform 2026 (noch nicht in Kraft)_"
+        if result.get("reform_hint") else ""
+    )
     msg = (
-        f"🧓 *Rentencountdown* (Alter {age})\n\n"
+        f"🧓 *Rentencountdown* (Alter {result['age_label']})\n\n"
         f"Renteneintritt: *{ret_de}*\n"
-        f"Noch *{years} J. {months} Mon. {rem_days} Tage*\n\n"
-        f"Kalendertage: {cal_days:,}\n"
-        f"Arbeitstage (netto): {net_workdays:,}\n"
-        f"Wochen: {weeks:,}"
+        f"Noch *{result['years']} J. {result['months']} Mon. {result['days']} Tage*\n\n"
+        f"Kalendertage: {result['cal_days']:,}\n"
+        f"Arbeitstage (netto): {result['net_workdays']:,}\n"
+        f"Wochen: {result['weeks']:,}"
+        f"{reform_note}"
     )
     await update.message.reply_text(msg, parse_mode="Markdown")
 
