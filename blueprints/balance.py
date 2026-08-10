@@ -308,17 +308,24 @@ def balance_view():
                 f"{_html.escape(_flextag_lbl)}&nbsp;−{_fmt_minutes(r['flextag_min'])}</span>"
             )
         if _deviation_mode_bv and not _blocks_d and r["actual"] > 0:
-            from app import _special_opening_actual_minutes
-            _special_bv = _special_opening_actual_minutes(u["id"], r["day"])
-            if _special_bv is not None:
+            from app import _special_opening_actual_minutes, _staffing_override_actual_minutes
+            _override_bv = _staffing_override_actual_minutes(u["id"], r["day"])
+            if _override_bv is not None:
                 _status_html += (
-                    '<span class="small" style="color:#d97706;font-weight:600;" '
-                    'title="Automatisch aus Sonderöffnungszeit übernommen">🕒 auto</span>'
+                    '<span class="small" style="color:var(--ac);font-weight:600;" '
+                    'title="Automatisch aus Sondereinsatz/Tausch übernommen">⭐ auto</span>'
                 )
             else:
-                _status_html += (
-                    '<span class="small" style="color:var(--mu);">auto</span>'
-                )
+                _special_bv = _special_opening_actual_minutes(u["id"], r["day"])
+                if _special_bv is not None:
+                    _status_html += (
+                        '<span class="small" style="color:#d97706;font-weight:600;" '
+                        'title="Automatisch aus Sonderöffnungszeit übernommen">🕒 auto</span>'
+                    )
+                else:
+                    _status_html += (
+                        '<span class="small" style="color:var(--mu);">auto</span>'
+                    )
 
         _auto_time_in = ""
         _auto_time_out = ""

@@ -39,7 +39,7 @@ from blueprints.ai_assistant import ai_assistant_bp
 from blueprints.passkeys import passkeys_bp
 
 
-APP_VERSION = "v3.0.28.dev3"
+APP_VERSION = "v3.0.28.dev4"
 
 IS_DEV = os.environ.get("ZEITERFASSUNG_DEV_MODE") == "1"
 if IS_DEV:
@@ -1957,6 +1957,35 @@ def _special_opening_actual_minutes(user_id: int, iso_day: str):
     return min(durations) if durations else None
 
 
+def _staffing_override_actual_minutes(user_id: int, iso_day: str):
+    """Liefert die Dauer (Minuten) eines Sondereinsatz-Slots
+    (staffing_overrides) für den Tag, falls vorhanden — unabhängig
+    davon ob durch Admin-Zuweisung oder Dienst-Tausch entstanden.
+    Gibt None zurück wenn kein Sondereinsatz vorliegt."""
+    db = connect()
+    try:
+        rows = db.execute("""
+            SELECT ss.time_from, ss.time_to
+            FROM staffing_overrides so JOIN staffing_slots ss ON ss.id=so.slot_id
+            WHERE so.user_id=? AND so.iso_date=? AND so.status IN ('assigned','confirmed')
+        """, (user_id, iso_day)).fetchall()
+    except Exception:
+        return None
+    finally:
+        db.close()
+    if not rows:
+        return None
+    total = 0
+    for r in rows:
+        try:
+            hf, mf = map(int, r["time_from"].split(":"))
+            ht, mt = map(int, r["time_to"].split(":"))
+            total += max(0, (ht * 60 + mt) - (hf * 60 + mf))
+        except Exception:
+            pass
+    return total if total > 0 else None
+
+
 def _expected_minutes_for_day(user_id: int, iso_day: str) -> int:
     base = _expected_minutes_for_day_base(user_id, iso_day)
     if base <= 0:
@@ -3462,6 +3491,9 @@ def _actual_minutes_for_day(user_id: int, iso_day: str) -> int:
                 _ts = _get_user_team_settings(user_id)
                 _vf = _ts.get("time_tracking_mode_valid_from")
                 if _ts["time_tracking_mode"] == "deviation" and (not _vf or iso_day >= _vf):
+                    _override_actual = _staffing_override_actual_minutes(user_id, iso_day)
+                    if _override_actual is not None:
+                        return _override_actual
                     _special_actual = _special_opening_actual_minutes(user_id, iso_day)
                     if _special_actual is not None:
                         return _special_actual
