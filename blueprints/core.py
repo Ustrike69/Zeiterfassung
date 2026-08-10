@@ -1109,6 +1109,13 @@ def index():
     else:
         _ret_widget = ""
 
+    _admin_dash_btn = ""
+    if u.get("admin_role") in ("sysadmin", "timemanager", "hr", "team_admin"):
+        _admin_dash_btn = (
+            '<a class="btn btn-lg primary" href="/admin" '
+            'style="flex:1;text-align:center;min-width:140px;">⚙️ Admin</a>'
+        )
+
     _staffing_dash_btn = ""
     if _user_has_team_plan(u["id"]):
         _staffing_dash_btn = f'''
@@ -1151,6 +1158,7 @@ def index():
 </style>
 
     <div style="display:flex;gap:8px;margin-bottom:16px;flex-wrap:wrap;">
+      {_admin_dash_btn}
       <a class="btn btn-lg" href="/day/{today.isoformat()}#new-block"
          style="flex:1;text-align:center;min-width:140px;">
         {t("dashboard.time_tracking")}

@@ -209,7 +209,10 @@ def layout(title: str, body: str, user=None, app_version: str = "v1.4.5", impers
 <body>
 <header class="app-header">
   <div style="display:flex;align-items:center;gap:8px;min-width:0;flex:1;">
-    {"" if not (user and show_back) else '<button onclick="goBack()" class="btn btn-sm">&#8592; Zurück</button>'}
+    {"" if not user else (
+        ('<button onclick="goBack()" class="btn btn-sm">&#8592; Zurück</button>' if show_back else '')
+        + ' <a href="/" class="btn btn-sm" title="Zur Übersicht">🏠 Home</a>'
+    )}
     <div style="min-width:0;">
       <div class="hdr-title" style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">{title}</div>
       <div class="hdr-sub">Zeiterfassung {app_version}{" · " + user_display if user_display else ""}</div>
