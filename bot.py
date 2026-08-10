@@ -2501,10 +2501,8 @@ async def _process_nlp(
 
 
 async def cmd_rente(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
-    tid = update.effective_user.id
-    uid = _get_user_id(tid)
-    if uid is None:
-        await update.message.reply_text("Kein Benutzer verknüpft. Bitte zuerst /start.")
+    ok, uid = await _check_auth(update, context)
+    if not ok:
         return
 
     from blueprints.core import _calc_retirement
