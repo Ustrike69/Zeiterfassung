@@ -166,7 +166,7 @@ def _onboarding_step_indicator(current_step: int, show_step0: bool = False, skip
 @core_bp.get("/onboarding")
 @login_required
 def onboarding():
-    from app import bootstrap, flash_html, FORM_ASSETS_JS, layout, APP_VERSION, _date_input, _PW_STRENGTH_JS, _get_user_schedule_current, _get_user_schedule_for_day, _fmt_minutes, _vacation_calc, _get_start_balance_minutes, _fmt_minutes_signed, _sched_daily_blocks_html, _fmt_date_de, _get_tracking_start, _get_user_allowed_schedule_modes
+    from app import bootstrap, flash_html, FORM_ASSETS_JS, layout, APP_VERSION, _date_input, _PW_STRENGTH_JS, _get_user_schedule_current, _get_user_schedule_for_day, _fmt_minutes, _vacation_calc, _get_start_balance_minutes, _fmt_minutes_signed, _sched_daily_blocks_html, _fmt_date_de, _get_user_allowed_schedule_modes
     from auth import is_sysadmin as _is_sysadmin_ob
     import datetime
     import html as _html
@@ -477,7 +477,7 @@ def onboarding():
 @core_bp.post("/onboarding")
 @login_required
 def onboarding_post():
-    from app import bootstrap, add_flash, _vacation_calc, _set_start_balance_minutes, _parse_signed_hhmm_to_minutes, _get_tracking_start, _get_start_balance_minutes, _fmt_minutes_signed, _parse_date_input, _workday_bit, _parse_sched_blocks_from_form, _sched_save_blocks, _sched_save_exceptions_from_form, _set_vacation_year, _coerce_minutes, _get_user_allowed_schedule_modes
+    from app import bootstrap, add_flash, _vacation_calc, _set_start_balance_minutes, _parse_signed_hhmm_to_minutes, _get_start_balance_minutes, _fmt_minutes_signed, _parse_date_input, _workday_bit, _parse_sched_blocks_from_form, _sched_save_blocks, _sched_save_exceptions_from_form, _set_vacation_year, _coerce_minutes, _get_user_allowed_schedule_modes
     from auth import validate_password, set_password, authenticate as _auth_check
     import datetime, re
     bootstrap()
@@ -929,7 +929,7 @@ def _calc_retirement(user_id: int):
 @core_bp.get("/")
 @login_required
 def index():
-    from app import bootstrap, flash_html, layout, APP_VERSION, _calc_balance_end_at, _fmt_minutes_signed, _vacation_calc, _get_missing_entry_days, _get_contouring_info, _get_uncontoured_days, _get_max_contoured_day, _get_contoured_days, _absence_summary_for_period, _get_tracking_start, _calc_retirement, _fmt_date_de, FORM_ASSETS_JS, _feature_enabled, _user_has_team_plan, _get_user_team_settings, _get_weekly_target_minutes, _fmt_minutes
+    from app import bootstrap, flash_html, layout, APP_VERSION, _calc_balance_end_at, _fmt_minutes_signed, _vacation_calc, _get_missing_entry_days, _get_uncontoured_days, _absence_summary_for_period, _fmt_date_de, FORM_ASSETS_JS, _feature_enabled, _user_has_team_plan, _get_user_team_settings, _get_weekly_target_minutes, _fmt_minutes
     import datetime
     bootstrap()
     u = current_user()

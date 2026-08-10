@@ -29,7 +29,7 @@ _PERM_DEFS = [
 @admin_bp.post("/settings/admin-only")
 @login_required
 def settings_admin_only():
-    from app import bootstrap, add_flash, flash_html, layout, FORM_ASSETS_JS, _date_input, _fmt_date_de, _fmt_minutes_signed, _parse_date_input, _send_mail_simple, _send_mail, _build_csv_bytes, _parse_sched_blocks_from_form, _sched_save_blocks, _sched_save_exceptions_from_form, _vacation_calc, _fmt_backup_size, _record_last_backup, _get_backup_config, _save_backup_config, _get_mail_config, _save_mail_config, _get_bot_config, _save_bot_config, _bot_service_status, _bot_service_exists, _git_pending_commits, _run_update, _git_last_commit_info, _service_started_at, _fmt_minutes
+    from app import bootstrap, add_flash, flash_html, layout, FORM_ASSETS_JS, _date_input, _fmt_date_de, _fmt_minutes_signed, _parse_date_input, _parse_sched_blocks_from_form, _sched_save_blocks, _sched_save_exceptions_from_form, _vacation_calc, _save_backup_config, _bot_service_exists, _git_pending_commits, _run_update, _fmt_minutes
     bootstrap()
     u = current_user()
     if not is_sysadmin(u):
@@ -971,7 +971,7 @@ def admin_users_new():
 @admin_bp.post("/admin/users/new")
 @timemanager_required
 def admin_users_new_post():
-    from app import bootstrap, add_flash, _date_input, _parse_date_input, _generate_password, _send_mail_simple
+    from app import bootstrap, add_flash, _date_input, _parse_date_input, _generate_password
     bootstrap()
     u = current_user()
     username = (request.form.get("username") or "").strip()
@@ -2132,7 +2132,7 @@ def admin_users_delete(user_id: int):
 @admin_bp.post("/admin/users/<int:user_id>/reset-password")
 @timemanager_required
 def admin_users_reset_password(user_id: int):
-    from app import bootstrap, add_flash, _generate_password, _send_mail_simple
+    from app import bootstrap, add_flash, _generate_password
     bootstrap()
     u = current_user()
 
@@ -2964,7 +2964,7 @@ def admin_periods_unlock():
 @admin_bp.get("/admin")
 @admin_required
 def admin_home():
-    from app import bootstrap, flash_html, layout, _date_input, _fmt_minutes, _get_user_schedule_for_day, _get_visible_user_ids, _feature_enabled, _get_timezone, _t_month_short, _fmt_backup_size, _get_backup_config, _get_mail_config, _REGION_LABEL, _render_per_user_settings_section, _render_admin_overtime_section, _render_admin_absences_section, _render_appearance_section, _render_regional_section, _render_backup_section, _render_bot_section, _render_update_section, _render_overtime_defaults_section, _render_features_section, _render_school_holidays_section, _render_admin_staffing_inline, APP_VERSION
+    from app import bootstrap, flash_html, layout, _date_input, _fmt_minutes, _get_user_schedule_for_day, _get_visible_user_ids, _feature_enabled, _get_timezone, _t_month_short, _REGION_LABEL, _render_per_user_settings_section, _render_admin_overtime_section, _render_admin_absences_section, _render_appearance_section, _render_regional_section, _render_bot_section, _render_update_section, _render_overtime_defaults_section, _render_features_section, _render_admin_staffing_inline, APP_VERSION
     bootstrap()
     u = current_user()
     from flask import session as _flask_session
@@ -4029,7 +4029,7 @@ function _esc(s){{return String(s).replace(/&/g,'&amp;').replace(/</g,'&lt;').re
 @admin_bp.post("/admin/backup/download")
 @sysadmin_required
 def admin_backup_download():
-    from app import bootstrap, add_flash, _record_last_backup
+    from app import bootstrap, add_flash
     bootstrap()
     from backup import create_backup_gz, encrypt_backup
     import io as _io
@@ -4245,7 +4245,7 @@ def admin_backup_user_export():
 @admin_bp.post("/admin/backup/user/import")
 @sysadmin_required
 def admin_backup_user_import():
-    from app import bootstrap, add_flash, _get_bot_config, _bot_service_status, _bot_service_exists, _git_last_commit_info, _service_started_at, _render_bot_section, _render_update_section, _live_app_version
+    from app import bootstrap, add_flash, _bot_service_exists, _render_bot_section, _render_update_section, _live_app_version
     bootstrap()
     from backup import import_user_data
     f = request.files.get("user_file")
@@ -4469,7 +4469,7 @@ def _render_update_section() -> str:
 @admin_bp.post("/admin/bot-config/save")
 @sysadmin_required
 def admin_bot_config_save():
-    from app import bootstrap, add_flash, _get_bot_config, _save_bot_config
+    from app import bootstrap, add_flash
     bootstrap()
     tok = (request.form.get("bot_token") or "").strip()
     api = (request.form.get("anthropic_api_key") or "").strip()
@@ -4599,7 +4599,7 @@ def admin_update_run():
 @admin_bp.get("/admin/mail-settings")
 @sysadmin_required
 def admin_mail_settings():
-    from app import bootstrap, flash_html, layout, _get_mail_config, APP_VERSION
+    from app import bootstrap, flash_html, layout, APP_VERSION
     bootstrap()
     u = current_user()
     cfg = _get_mail_config()
@@ -4671,7 +4671,7 @@ def admin_mail_settings():
 @admin_bp.post("/admin/mail-settings")
 @sysadmin_required
 def admin_mail_settings_save():
-    from app import bootstrap, add_flash, _get_mail_config, _save_mail_config
+    from app import bootstrap, add_flash
     bootstrap()
     mail_server   = (request.form.get("mail_server") or "").strip()
     mail_port     = (request.form.get("mail_port") or "587").strip()
@@ -4696,7 +4696,7 @@ def admin_mail_settings_save():
 @admin_bp.post("/admin/mail-settings/test")
 @sysadmin_required
 def admin_mail_settings_test():
-    from app import bootstrap, add_flash, _date_input, _fmt_date_de, _fmt_minutes_signed, _fmt_vac_days, _send_mail, _build_csv_bytes, _region_picker, _vacation_calc, _vacation_used_days, _count_absence_workdays, _get_visible_user_ids, _calc_balance_end_at, _feature_enabled, _get_app_config, _render_admin_overtime_section, _render_admin_absences_section, _render_overtime_defaults_section, _render_features_section, _render_school_holidays_section, _render_admin_staffing_inline
+    from app import bootstrap, add_flash, _date_input, _fmt_date_de, _fmt_minutes_signed, _fmt_vac_days, _region_picker, _vacation_calc, _vacation_used_days, _count_absence_workdays, _get_visible_user_ids, _calc_balance_end_at, _feature_enabled, _get_app_config, _render_admin_overtime_section, _render_admin_absences_section, _render_overtime_defaults_section, _render_features_section, _render_admin_staffing_inline
     bootstrap()
     recipient = (request.form.get("test_recipient") or "").strip()
     if not re.match(r'^[^@\s]+@[^@\s]+\.[^@\s]+$', recipient):
@@ -6430,7 +6430,7 @@ def admin_overtime_save_defaults():
 @admin_bp.post("/admin/overtime/check")
 @admin_required
 def admin_overtime_check():
-    from app import bootstrap, add_flash, _fmt_minutes_signed, _send_mail_simple, _region_picker, _calc_balance_end_at, _get_app_config, _STANDARD_TYPE_NAMES, _REGION_LABEL, _render_per_user_settings_section, _render_regional_section, _run_overtime_notifications
+    from app import bootstrap, add_flash, _fmt_minutes_signed, _region_picker, _calc_balance_end_at, _get_app_config, _STANDARD_TYPE_NAMES, _REGION_LABEL, _render_per_user_settings_section, _render_regional_section, _run_overtime_notifications
     bootstrap()
     sent, errors = _run_overtime_notifications()
     if sent:
@@ -7191,7 +7191,7 @@ def admin_regional_save():
 @admin_bp.route("/admin/teams", methods=["GET", "POST"])
 @timemanager_required
 def admin_teams():
-    from app import bootstrap, add_flash, layout, _send_mail_simple, _feature_enabled, _parse_date_input
+    from app import bootstrap, add_flash, layout, _feature_enabled, _parse_date_input
     bootstrap()
     u = current_user()
     db = connect()
@@ -8297,7 +8297,7 @@ def admin_special_hours_slots_for_date():
 @team_admin_required
 def admin_team_special_hours():
     from app import (bootstrap, flash_html, layout, APP_VERSION, add_flash, _date_input,
-                     _parse_date_input, _fmt_date_de, _send_mail_simple, _send_tg_message,
+                     _parse_date_input, _fmt_date_de, _send_tg_message,
                      _is_holiday, app as _flask_app)
     import datetime as _dt
     import re as _re2

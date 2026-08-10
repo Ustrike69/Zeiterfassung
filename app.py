@@ -39,7 +39,7 @@ from blueprints.ai_assistant import ai_assistant_bp
 from blueprints.passkeys import passkeys_bp
 
 
-APP_VERSION = "v3.0.27"
+APP_VERSION = "v3.0.28.dev1"
 
 IS_DEV = os.environ.get("ZEITERFASSUNG_DEV_MODE") == "1"
 if IS_DEV:
@@ -3312,24 +3312,8 @@ def _get_contoured_days(user_id: int, start_iso: str, end_iso: str) -> set:
         db.close()
 
 
-def _has_weekend_exception(user_id: int, day: str) -> bool:
-    db = connect()
-    try:
-        return bool(db.execute(
-            "SELECT 1 FROM weekend_exceptions WHERE user_id=? AND day=?", (user_id, day)
-        ).fetchone())
-    finally:
-        db.close()
 
 
-def _get_weekend_exception(user_id: int, day: str):
-    db = connect()
-    try:
-        return db.execute(
-            "SELECT note FROM weekend_exceptions WHERE user_id=? AND day=?", (user_id, day)
-        ).fetchone()
-    finally:
-        db.close()
 
 
 def _set_weekend_exception(user_id: int, day: str, note: str = "") -> None:
@@ -3399,8 +3383,6 @@ def _before_start_date(user_id: int, iso_day: str) -> "str | None":
     return None
 
 
-def _range_before_start_date(user_id: int, date_from: str, date_to: str) -> "str | None":
-    return _before_start_date(user_id, date_from)
 
 
 def _get_max_contoured_day(user_id: int) -> "str | None":
@@ -3447,103 +3429,6 @@ def _get_uncontoured_days(user_id: int, year: int) -> set:
 # Kontierung API
 # -------------------------
 
-def _calc_retirement(user_id: int):
-    import datetime
-    db = connect()
-    try:
-        row = db.execute(
-            "SELECT birth_date, retirement_age FROM users WHERE id=?",
-            (user_id,)
-        ).fetchone()
-    finally:
-        db.close()
-    if not row or not row["birth_date"]:
-        return None
-    try:
-        bd = datetime.date.fromisoformat(row["birth_date"])
-    except (ValueError, TypeError):
-        return None
-
-    manual_age = row["retirement_age"]
-    if manual_age is not None:
-        ret_years = int(manual_age)
-        ret_months_extra = 0
-        reform_hint = False
-    else:
-        birth_year = bd.year
-        ret_years = 67
-        if birth_year <= 1964:   ret_months_extra = 0
-        elif birth_year <= 1966: ret_months_extra = 1
-        elif birth_year <= 1968: ret_months_extra = 2
-        elif birth_year <= 1970: ret_months_extra = 3
-        elif birth_year <= 1972: ret_months_extra = 4
-        elif birth_year <= 1974: ret_months_extra = 5
-        else:                    ret_months_extra = 6
-        reform_hint = True
-
-    r_year = bd.year + ret_years
-    r_month = bd.month + ret_months_extra
-    if r_month > 12:
-        r_year += 1
-        r_month -= 12
-    try:
-        ret_date = bd.replace(year=r_year, month=r_month)
-    except ValueError:
-        ret_date = bd.replace(year=r_year, month=r_month, day=28)
-
-    age_label = f"{ret_years} J. {ret_months_extra} M." if ret_months_extra > 0 else str(ret_years)
-
-    today = datetime.date.today()
-    delta = ret_date - today
-    cal_days = delta.days
-
-    if cal_days <= 0:
-        return {
-            "retired": True,
-            "retirement_date": ret_date.isoformat(),
-            "age": ret_years,
-            "age_label": age_label,
-            "reform_hint": reform_hint,
-        }
-
-    years = 0
-    months = 0
-    d = today
-    while True:
-        try:    nxt = d.replace(year=d.year + 1)
-        except: nxt = d.replace(year=d.year + 1, day=28)
-        if nxt > ret_date: break
-        years += 1; d = nxt
-    while True:
-        m = d.month + 1
-        y = d.year + (1 if m > 12 else 0)
-        m = m if m <= 12 else 1
-        try:    nxt = d.replace(year=y, month=m)
-        except: nxt = d.replace(year=y, month=m, day=28)
-        if nxt > ret_date: break
-        months += 1; d = nxt
-    remaining_days = (ret_date - d).days
-    full_weeks = cal_days // 7
-    extra = cal_days % 7
-    start_dow = today.weekday()
-    net_workdays = full_weeks * 5
-    for i in range(extra):
-        if (start_dow + i) % 7 < 5:
-            net_workdays += 1
-
-    return {
-        "retired": False,
-        "retirement_date": ret_date.isoformat(),
-        "age": ret_years,
-        "age_label": age_label,
-        "reform_hint": reform_hint,
-        "cal_days": cal_days,
-        "weeks": full_weeks,
-        "years": years,
-        "months": months,
-        "days": remaining_days,
-        "net_workdays": net_workdays,
-    }
 
 
 
@@ -4650,36 +4535,6 @@ def _validate_block(time_in: str, time_out: str, break_minutes: int) -> tuple[bo
     return True, ""
 
 
-def _exception_banner(day: str, is_blocked_day: bool, exc_row, locked: bool) -> str:
-    if not is_blocked_day:
-        return ""
-    if exc_row is not None:
-        note = exc_row["note"] or ""
-        note_part = f" &ndash; <i style='font-weight:400;'>{note}</i>" if note else ""
-        remove_btn = "" if locked else (
-            f"<form method='post' action='/api/remove-exception' style='display:contents;'>"
-            f"<input type='hidden' name='day' value='{day}'>"
-            f"<button class='btn danger btn-sm' type='submit'>Entfernen</button></form>"
-        )
-        return (
-            f"<div class='exc-banner exc-ok'>"
-            f"<span style='flex:1;min-width:0;'>⚡ <b>Ausnahme aktiv</b>{note_part}"
-            f"<span class='exc-sub'>Zeitblöcke an diesem Wochenende/Feiertag sind erlaubt.</span></span>"
-            f"{remove_btn}</div>"
-        )
-    set_form = "" if locked else (
-        f"<form method='post' action='/api/set-exception' style='display:flex;gap:6px;align-items:center;flex-wrap:wrap;'>"
-        f"<input type='hidden' name='day' value='{day}'>"
-        f"<input name='note' placeholder='Grund (optional)' style='font-size:13px;padding:4px 8px;width:160px;'>"
-        f"<button class='btn primary btn-sm' type='submit'>Ausnahme setzen</button>"
-        f"</form>"
-    )
-    return (
-        f"<div class='exc-banner exc-warn'>"
-        f"<span style='flex:1;min-width:0;'>⚠ <b>Wochenende / Feiertag</b>"
-        f"<span class='exc-sub'>Ausnahme erforderlich, um Zeitblöcke zu erfassen.</span></span>"
-        f"{set_form}</div>"
-    )
 
 
 def _business_trip_section_compact(day: str, trip, locked: bool = False) -> str:
@@ -5324,14 +5179,6 @@ def _render_icloud_settings_section(
 
 
 
-def _parse_hhmm_to_minutes(val: str) -> int:
-    val = (val or "").strip()
-    if not val:
-        return 0
-    if not re.match(r"^\d{2}:\d{2}$", val):
-        raise ValueError("Format HH:MM erwartet")
-    h, m = [int(x) for x in val.split(":")]
-    return h*60 + m
 
 
 def _csv_response(filename: str, headers: list, data: list, delimiter: str = ";"):
@@ -5350,14 +5197,6 @@ def _csv_response(filename: str, headers: list, data: list, delimiter: str = ";"
     )
 
 
-def _build_csv_bytes(headers: list, data: list, delimiter: str = ";") -> bytes:
-    import csv
-    from io import StringIO
-    buf = StringIO()
-    w = csv.writer(buf, delimiter=delimiter, quoting=csv.QUOTE_MINIMAL)
-    w.writerow(headers)
-    w.writerows(data)
-    return buf.getvalue().encode("utf-8-sig")
 
 
 def _get_mail_config() -> dict:
@@ -5381,26 +5220,6 @@ def _get_mail_config() -> dict:
     return cfg
 
 
-def _save_mail_config(server: str, port: str, username: str, password: str, from_addr: str, update_password: bool) -> None:
-    db = connect()
-    now = "datetime('now')"
-    for key, val in [
-        ("mail_server",   server),
-        ("mail_port",     port),
-        ("mail_username", username),
-        ("mail_from",     from_addr),
-    ]:
-        db.execute(
-            "UPDATE mail_config SET value=?, updated_at=datetime('now') WHERE key=?",
-            (val, key),
-        )
-    if update_password:
-        db.execute(
-            "UPDATE mail_config SET value=?, updated_at=datetime('now') WHERE key='mail_password'",
-            (password,),
-        )
-    db.commit()
-    db.close()
 
 
 _MAIL_PW_PLACEHOLDER = "••••••••"
@@ -5438,14 +5257,6 @@ def _save_backup_config(enabled: bool, backup_time: str,
         db.close()
 
 
-def _record_last_backup() -> None:
-    db = connect()
-    try:
-        now = datetime.datetime.now().strftime("%Y-%m-%d %H:%M:%S")
-        db.execute("INSERT OR REPLACE INTO backup_config(key,value,updated_at) VALUES('last_backup_time',?,datetime('now'))", (now,))
-        db.commit()
-    finally:
-        db.close()
 
 
 def _fmt_backup_size(n: int) -> str:
@@ -5469,17 +5280,6 @@ def _get_bot_config() -> dict:
     return {r["key"]: r["value"] for r in rows}
 
 
-def _save_bot_config(token: str, api_key: str, admin_ids: str) -> None:
-    db = connect()
-    try:
-        for key, val in (("bot_token", token), ("anthropic_api_key", api_key), ("admin_telegram_ids", admin_ids)):
-            db.execute(
-                "INSERT OR REPLACE INTO bot_config(key,value,updated_at) VALUES(?,?,datetime('now'))",
-                (key, val),
-            )
-        db.commit()
-    finally:
-        db.close()
 
 
 # ── System helpers ─────────────────────────────────────────────────────────────
@@ -5617,42 +5417,6 @@ def _run_update() -> "tuple[bool, list[str]]":
     return r2.returncode == 0, out
 
 
-def _send_mail(to: str, subject: str, body_text: str, attachment_name: str, attachment_bytes: bytes) -> None:
-    import smtplib
-    from email.mime.multipart import MIMEMultipart
-    from email.mime.text import MIMEText
-    from email.mime.base import MIMEBase
-    from email import encoders
-
-    cfg = _get_mail_config()
-    server    = cfg.get("mail_server", "")
-    port      = int(cfg.get("mail_port") or "587")
-    username  = cfg.get("mail_username", "")
-    password  = cfg.get("mail_password", "")
-    from_addr = cfg.get("mail_from") or username
-
-    if not server or not username:
-        raise RuntimeError("SMTP nicht konfiguriert (Mailserver / Benutzername fehlt).")
-    if not password:
-        raise RuntimeError("SMTP-Passwort nicht konfiguriert.")
-
-    msg = MIMEMultipart()
-    msg["From"]    = from_addr
-    msg["To"]      = to
-    msg["Subject"] = subject
-    msg.attach(MIMEText(body_text, "plain", "utf-8"))
-
-    part = MIMEBase("text", "csv")
-    part.set_payload(attachment_bytes)
-    encoders.encode_base64(part)
-    part.add_header("Content-Disposition", f'attachment; filename="{attachment_name}"')
-    msg.attach(part)
-
-    with smtplib.SMTP(server, port, timeout=10) as s:
-        s.ehlo()
-        s.starttls()
-        s.login(username, password)
-        s.sendmail(username, [to], msg.as_string())
 
 
 def _send_mail_simple(to: str, subject: str, body_text: str) -> None:
@@ -5869,251 +5633,6 @@ def _build_time_blocks_export(user_id: int, date_from: str, date_to: str):
 
 # ─── Admin: Zeitschema bearbeiten / löschen ──────────────────────────────────
 
-def _render_backup_section() -> str:
-    from backup import list_local_backups
-    cfg = _get_backup_config()
-    last_ts = cfg.get("last_backup_time") or ""
-    auto_on = cfg.get("auto_backup_enabled", "0") == "1"
-    auto_time = cfg.get("auto_backup_time") or "02:00"
-    auto_checked = "checked" if auto_on else ""
-    auto_enc_on = cfg.get("auto_encrypt_enabled", "0") == "1"
-    auto_enc_checked = "checked" if auto_enc_on else ""
-    auto_enc_pw_set = bool(cfg.get("auto_encrypt_password", ""))
-
-    # Local full backups list
-    backups = list_local_backups()
-    backup_rows = ""
-    for b in backups:
-        safe = b["name"].replace("'", "\\'")
-        mtime_str = b["mtime"].strftime("%d.%m.%Y %H:%M")
-        size_str = _fmt_backup_size(b["size"])
-        enc_badge = " <span style='font-size:10px;color:#6366f1;font-weight:600;'>🔒</span>" if b.get("encrypted") else ""
-        backup_rows += (
-            f"<tr>"
-            f"<td style='font-size:12px;'>{mtime_str}</td>"
-            f"<td style='font-size:12px;'>{size_str}</td>"
-            f"<td style='font-size:12px;max-width:180px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--mu);'>{b['name']}{enc_badge}</td>"
-            f"<td style='white-space:nowrap;'>"
-            f"<a class='btn btn-sm' href='/admin/backup/local/{b['name']}'>&#11123;</a>"
-            f"<form method='post' action='/admin/backup/delete/{b['name']}' style='display:inline;margin-left:4px;'"
-            f" onsubmit=\"return confirm('Backup {safe} löschen?')\">"
-            f"<button class='btn danger btn-sm' type='submit'>✕</button></form>"
-            f"</td>"
-            f"</tr>"
-        )
-    if not backup_rows:
-        backup_rows = f"<tr><td colspan='4' style='color:var(--mu);font-size:13px;'>{t('admin.backup_none_local')}</td></tr>"
-
-    # Users for export/import dropdowns
-    _db = connect()
-    _all_users = _db.execute(
-        "SELECT id, username, display_name FROM users WHERE is_active=1 ORDER BY username"
-    ).fetchall()
-    _db.close()
-    user_export_opts = "".join(
-        f'<option value="{u["id"]}">{u["display_name"] or u["username"]}</option>'
-        for u in _all_users
-    )
-    user_import_opts = "".join(
-        f'<option value="{u["id"]}">{u["display_name"] or u["username"]}</option>'
-        for u in _all_users
-    )
-
-    _auto_enc_pw_hint = f" <span style='color:var(--mu);font-size:11px;'>({t('settings.saved')})</span>" if auto_enc_pw_set else ""
-    _restore_confirm = t('admin.backup_restore_confirm')
-    return f"""
-    <div class="acc" data-tab="system" id="acc-backup">
-      <button class="acc-hdr" type="button" onclick="accToggle('acc-backup-body')">
-        <span>{t('admin.acc_backup')}</span><span class="acc-arr">▼</span>
-      </button>
-      <div class="acc-body" id="acc-backup-body">
-        <div class="acc-inner">
-
-          <!-- ── 1. Vollständiges Backup ── -->
-          <div style="font-size:13px;font-weight:700;margin-bottom:8px;">{t('admin.backup_full_title')}</div>
-          <p class="small" style="color:var(--mu);margin-bottom:10px;">{t('admin.backup_full_hint')}</p>
-
-          <!-- Download-Formular mit optionaler Verschlüsselung -->
-          <form method="post" action="/admin/backup/download" style="margin-bottom:12px;">
-            <div style="display:flex;gap:12px;align-items:flex-start;flex-wrap:wrap;margin-bottom:8px;">
-              <div>
-                <label style="font-size:13px;font-weight:400;display:flex;align-items:center;gap:6px;">
-                  <input type="checkbox" id="dl-enc-toggle" name="encrypt" value="1"
-                         onchange="bkDlToggle()"> {t('backup.encrypt')}
-                </label>
-              </div>
-              <div class="small" style="color:var(--mu);padding-top:3px;">
-                {t('admin.backup_last') + " <b>" + last_ts + "</b>" if last_ts else t('admin.backup_none')}
-              </div>
-            </div>
-            <div id="dl-enc-fields" style="display:none;margin-bottom:8px;background:var(--sf);border:1px solid var(--bd);border-radius:var(--rs);padding:10px;">
-              <p class="small" style="color:#6366f1;margin-bottom:8px;">&#128274; {t('backup.encrypt_hint')}</p>
-              <div style="display:flex;gap:8px;flex-wrap:wrap;">
-                <div>
-                  <label style="font-size:12px;">{t('backup.password')}</label><br>
-                  <input type="password" name="password" id="dl-enc-pw" autocomplete="new-password"
-                         style="font-size:13px;padding:4px 8px;width:180px;">
-                </div>
-                <div>
-                  <label style="font-size:12px;">{t('backup.password_confirm')}</label><br>
-                  <input type="password" name="password_confirm" id="dl-enc-pw2" autocomplete="new-password"
-                         style="font-size:13px;padding:4px 8px;width:180px;">
-                </div>
-              </div>
-            </div>
-            <button class="btn primary btn-sm" type="submit">&#11015; {t('admin.backup_download_btn')}</button>
-          </form>
-
-          <!-- Auto-Backup + Auto-Verschlüsselung -->
-          <form method="post" action="/admin/backup/auto-config" style="margin-bottom:12px;">
-            <div style="display:flex;gap:12px;align-items:center;flex-wrap:wrap;">
-              <label style="font-size:13px;font-weight:400;display:flex;align-items:center;gap:6px;">
-                <input type="checkbox" name="auto_enabled" value="1" {auto_checked}> {t('admin.backup_auto')}
-              </label>
-              <div>
-                <label style="font-size:12px;">{t('common.time')}</label>
-                <input type="time" name="auto_time" value="{auto_time}" style="font-size:13px;padding:4px 8px;width:110px;">
-              </div>
-            </div>
-            <div style="margin-top:8px;">
-              <label style="font-size:13px;font-weight:400;display:flex;align-items:center;gap:6px;">
-                <input type="checkbox" id="auto-enc-toggle" name="auto_encrypt_enabled" value="1"
-                       {auto_enc_checked} onchange="autoEncToggle()"> {t('backup.auto_encrypt')}
-              </label>
-            </div>
-            <div id="auto-enc-fields" style="display:{'block' if auto_enc_on else 'none'};margin-top:8px;background:var(--sf);border:1px solid var(--bd);border-radius:var(--rs);padding:10px;">
-              <div style="display:flex;gap:8px;flex-wrap:wrap;">
-                <div>
-                  <label style="font-size:12px;">{t('backup.auto_encrypt_password')}{_auto_enc_pw_hint}</label><br>
-                  <input type="password" name="auto_encrypt_password" autocomplete="new-password"
-                         placeholder="{'••••••••' if auto_enc_pw_set else ''}"
-                         style="font-size:13px;padding:4px 8px;width:180px;">
-                </div>
-                <div>
-                  <label style="font-size:12px;">{t('backup.password_confirm')}</label><br>
-                  <input type="password" name="auto_encrypt_password_confirm" autocomplete="new-password"
-                         style="font-size:13px;padding:4px 8px;width:180px;">
-                </div>
-              </div>
-            </div>
-            <div style="margin-top:8px;">
-              <button class="btn btn-sm" type="submit">{t('btn.save')}</button>
-            </div>
-            <p class="small" style="margin-top:6px;color:var(--mu);">{t('admin.backup_keep_hint')}</p>
-          </form>
-
-          <!-- Restore -->
-          <div style="font-size:13px;font-weight:600;margin-bottom:6px;">{t('admin.backup_restore_title')}</div>
-          <form method="post" action="/admin/backup/restore" enctype="multipart/form-data"
-                onsubmit="return confirm('{_restore_confirm}');" id="restore-form">
-            <div style="display:flex;gap:8px;align-items:flex-end;flex-wrap:wrap;margin-bottom:6px;">
-              <div>
-                <label style="font-size:12px;">{t('admin.backup_file_label')} / {t('backup.encrypted_file')}</label>
-                <input type="file" name="backup_file" accept=".db,.db.gz,.gz,.enc"
-                       required style="font-size:13px;display:block;margin-top:2px;"
-                       onchange="restoreEncDetect(this)">
-              </div>
-              <button class="btn danger btn-sm" type="submit">&#11014; {t('btn.import')}</button>
-            </div>
-            <div id="restore-enc-field" style="display:none;margin-bottom:6px;">
-              <label style="font-size:12px;">&#128274; {t('backup.password')}</label><br>
-              <input type="password" name="enc_password" id="restore-enc-pw"
-                     style="font-size:13px;padding:4px 8px;width:200px;" autocomplete="current-password">
-            </div>
-          </form>
-          <p class="small" style="color:var(--mu);margin-bottom:12px;">{t('admin.backup_restore_hint')}</p>
-
-          <!-- Lokale Backups Liste -->
-          <div style="font-size:13px;font-weight:600;margin-bottom:6px;">{t('admin.backup_local_title')} ({len(backups)})</div>
-          <div class="table-scroll" style="margin-bottom:0;">
-            <table>
-              <thead><tr><th>{t('common.date')}</th><th>{t('admin.backup_size')}</th><th>{t('admin.backup_filename')}</th><th></th></tr></thead>
-              <tbody>{backup_rows}</tbody>
-            </table>
-          </div>
-
-          <hr style="margin:20px 0;">
-
-          <!-- ── 2. Einstellungen-Backup ── -->
-          <div style="font-size:13px;font-weight:700;margin-bottom:8px;">{t('admin.backup_settings_title')}</div>
-          <p class="small" style="color:var(--mu);margin-bottom:10px;">{t('admin.backup_settings_hint')}</p>
-          <div style="display:flex;gap:10px;flex-wrap:wrap;margin-bottom:16px;">
-            <a class="btn btn-sm" href="/admin/backup/settings/export">&#11015; {t('admin.backup_settings_export_btn')}</a>
-          </div>
-          <div style="font-size:13px;font-weight:600;margin-bottom:6px;">{t('admin.backup_settings_import_title')}</div>
-          <form method="post" action="/admin/backup/settings/import" enctype="multipart/form-data">
-            <div style="display:flex;gap:8px;align-items:flex-end;flex-wrap:wrap;margin-bottom:6px;">
-              <div>
-                <label style="font-size:12px;">{t('admin.backup_settings_file_label')}</label>
-                <input type="file" name="settings_file" accept=".json" required style="font-size:13px;">
-              </div>
-              <button class="btn btn-sm" type="submit">&#11014; {t('btn.import')}</button>
-            </div>
-          </form>
-          <p class="small" style="color:var(--mu);">{t('admin.backup_settings_import_hint')}</p>
-
-        </div>
-      </div>
-    </div>
-<script>
-function bkDlToggle(){{
-  var on=document.getElementById('dl-enc-toggle').checked;
-  document.getElementById('dl-enc-fields').style.display=on?'block':'none';
-  var pw=document.getElementById('dl-enc-pw');
-  if(pw) pw.required=on;
-}}
-function autoEncToggle(){{
-  var on=document.getElementById('auto-enc-toggle').checked;
-  document.getElementById('auto-enc-fields').style.display=on?'block':'none';
-}}
-function restoreEncDetect(inp){{
-  var fname=(inp.value||'').toLowerCase();
-  var isEnc=fname.endsWith('.enc');
-  document.getElementById('restore-enc-field').style.display=isEnc?'block':'none';
-  var pw=document.getElementById('restore-enc-pw');
-  if(pw) pw.required=isEnc;
-}}
-function userImportPreview(){{
-  var fi=document.getElementById('user-import-file');
-  if(!fi||!fi.files||!fi.files[0]){{alert('Bitte zuerst eine Datei auswählen.');return;}}
-  var fr=new FileReader();
-  fr.onload=function(e){{
-    try{{
-      var d=JSON.parse(e.target.result);
-      if(d._type!=='zeiterfassung_user_export'){{alert('Ungültige User-Export-Datei.');return;}}
-      var u=(d.user||{{}});
-      var tb=(d.time_blocks||[]).length;
-      var ab=(d.absences||[]).length;
-      var bt=(d.business_trips||[]).length;
-      var sc=(d.user_schedules||[]).length;
-      var pr=document.getElementById('user-import-preview');
-      pr.style.display='block';
-      pr.innerHTML='<b>Export von: '+_esc(u.username||'?')+'</b>'
-        +(u.display_name?' <span style="color:var(--mu);">('+_esc(u.display_name)+')</span>':'')+'<br>'
-        +'<span style="color:var(--mu);font-size:12px;">Exportiert: '+_esc(d._exported_at||'')+'</span>'
-        +'<div style="margin-top:8px;">Zeitblöcke: <b>'+tb+'</b> &nbsp;·&nbsp; '
-        +'Abwesenheiten: <b>'+ab+'</b> &nbsp;·&nbsp; '
-        +'Dienstreisen: <b>'+bt+'</b> &nbsp;·&nbsp; '
-        +'Zeitschemas: <b>'+sc+'</b></div>';
-      document.getElementById('user-import-confirm').style.display='inline-block';
-    }}catch(ex){{alert('Fehler beim Lesen der Datei: '+ex);}}
-  }};
-  fr.readAsText(fi.files[0],'utf-8');
-}}
-function prepareUserImport(){{
-  var fi=document.getElementById('user-import-file');
-  var fh=document.getElementById('user-import-file-hidden');
-  var tgt=document.getElementById('user-import-target');
-  var th=document.getElementById('user-import-target-hidden');
-  if(!fi||!fi.files||!fi.files[0]){{alert('Keine Datei ausgewählt.');return false;}}
-  var dt=new DataTransfer();
-  dt.items.add(fi.files[0]);
-  fh.files=dt.files;
-  th.value=tgt.value;
-  return true;
-}}
-function _esc(s){{return String(s).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;');}}
-</script>"""
 
 
 # ── Bot section ────────────────────────────────────────────────────────────────
@@ -6579,138 +6098,6 @@ def _render_admin_absences_section(u=None) -> str:
     </div>"""
 
 
-def _render_admin_teams(teams, all_users, team_members) -> str:
-    _WD_LABELS = [t('wd.mon'), t('wd.tue'), t('wd.wed'), t('wd.thu'), t('wd.fri'), t('wd.sat'), t('wd.sun')]
-    team_rows = ""
-    for tm in teams:
-        tid = tm["id"]
-        color = _html.escape(tm["color"] or "#4a9eff")
-        name  = _html.escape(tm["name"])
-        desc  = _html.escape(tm["description"] or "")
-        cnt   = tm["member_count"]
-        member_ids = team_members.get(tid, [])
-        checkboxes = "".join(
-            f'<label style="display:flex;align-items:center;gap:6px;margin-bottom:4px;">'
-            f'<input type="checkbox" name="user_ids" value="{u["id"]}"'
-            f'{" checked" if u["id"] in member_ids else ""}>'
-            f'{_html.escape(u["display_name"] or u["username"])}</label>'
-            for u in all_users
-        )
-        team_rows += f"""
-        <div class="acc" style="margin-bottom:8px;">
-          <button class="acc-hdr" type="button"
-                  onclick="accToggle('tm-body-{tid}')"
-                  style="background:none;border:1px solid var(--br);border-radius:8px;">
-            <span style="display:flex;align-items:center;gap:8px;">
-              <span style="width:14px;height:14px;border-radius:50%;
-                           background:{color};display:inline-block;flex-shrink:0;"></span>
-              <strong>{name}</strong>
-              <span style="color:var(--mu);font-size:12px;">{cnt} {t('admin.team_members')}</span>
-              {('<span style="color:var(--mu);font-size:12px;">' + desc + '</span>') if desc else ''}
-            </span>
-            <span class="acc-arr">▼</span>
-          </button>
-          <div class="acc-body" id="tm-body-{tid}" style="display:none;">
-            <div class="acc-inner">
-              <form method="post" action="/admin/teams">
-                <input type="hidden" name="action" value="members">
-                <input type="hidden" name="team_id" value="{tid}">
-                <p style="font-size:13px;font-weight:600;margin-bottom:8px;">{t('admin.team_members')}</p>
-                {checkboxes}
-                <div style="margin-top:12px;">
-                  <button class="btn primary btn-sm" type="submit">{t('btn.save')}</button>
-                </div>
-              </form>
-              <div style="margin-top:8px;">
-                <form method="post" action="/admin/teams" style="margin:0;"
-                      onsubmit="return confirm('{t('confirm.delete')}')">
-                  <input type="hidden" name="action" value="delete">
-                  <input type="hidden" name="team_id" value="{tid}">
-                  <button class="btn btn-sm" type="submit"
-                          style="color:#dc2626;">{t('btn.delete')}</button>
-                </form>
-              </div>
-              <hr style="border:none;border-top:1px solid var(--br);margin:12px 0;">
-              <p style="font-size:13px;font-weight:600;margin-bottom:8px;">{t('admin.edit_team')}</p>
-              <form method="post" action="/admin/teams">
-                <input type="hidden" name="action" value="edit">
-                <input type="hidden" name="team_id" value="{tid}">
-                <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:flex-end;">
-                  <div>
-                    <label style="font-size:12px;">{t('admin.team_name')}</label>
-                    <input type="text" name="name" value="{name}"
-                           required maxlength="60"
-                           style="display:block;margin-top:4px;min-width:160px;">
-                  </div>
-                  <div>
-                    <label style="font-size:12px;">{t('admin.team_color')}</label>
-                    <input type="color" name="color" value="{color}"
-                           style="display:block;margin-top:4px;width:48px;height:34px;padding:2px;">
-                  </div>
-                  <div style="flex:1;min-width:140px;">
-                    <label style="font-size:12px;">{t('admin.team_description')}</label>
-                    <input type="text" name="description" value="{desc}"
-                           maxlength="120"
-                           style="display:block;margin-top:4px;width:100%;">
-                  </div>
-                  <button class="btn primary btn-sm" type="submit">{t('btn.save')}</button>
-                </div>
-              </form>
-            </div>
-          </div>
-        </div>"""
-
-    return f"""
-    <div style="max-width:700px;margin:1.5rem auto;">
-      <div style="margin-bottom:1rem;">
-        <a href="/admin" class="btn btn-sm">← {t('nav.admin')}</a>
-      </div>
-      <h2 style="margin-bottom:1.5rem;">{t('admin.teams')}</h2>
-
-      <!-- Neues Team -->
-      <div style="background:var(--ca);border:1px solid var(--br);border-radius:10px;
-                  padding:16px;margin-bottom:1.5rem;">
-        <h3 style="margin:0 0 12px;">{t('admin.add_team')}</h3>
-        <form method="post" action="/admin/teams">
-          <input type="hidden" name="action" value="create">
-          <div style="display:flex;gap:12px;flex-wrap:wrap;align-items:flex-end;">
-            <div>
-              <label style="font-size:12px;">{t('admin.team_name')} *</label>
-              <input type="text" name="name" required maxlength="60"
-                     style="display:block;margin-top:4px;min-width:180px;">
-            </div>
-            <div>
-              <label style="font-size:12px;">{t('admin.team_color')}</label>
-              <input type="color" name="color" value="#4a9eff"
-                     style="display:block;margin-top:4px;width:48px;height:34px;padding:2px;">
-            </div>
-            <div style="flex:1;min-width:160px;">
-              <label style="font-size:12px;">Beschreibung</label>
-              <input type="text" name="description" maxlength="120"
-                     style="display:block;margin-top:4px;width:100%;">
-            </div>
-            <button class="btn primary btn-sm" type="submit">{t('btn.add')}</button>
-          </div>
-        </form>
-      </div>
-
-      <!-- Teams Liste -->
-      {team_rows if team_rows else f'<p style="color:var(--mu);">{t("admin.no_teams")}</p>'}
-
-    </div>
-    <script>
-    function accToggle(id) {{
-      var el = document.getElementById(id);
-      if (!el) return;
-      var isHidden = el.style.display === 'none' || el.style.display === '';
-      el.style.display = isHidden ? 'block' : 'none';
-      var btn = el.previousElementSibling;
-      if (btn) {{
-        var arr = btn.querySelector('.acc-arr');
-        if (arr) arr.textContent = isHidden ? '▲' : '▼';
-      }}
-    }}
-    </script>"""
 
 
 def _render_admin_staffing_inline(teams, plans, slots, all_assignments, u) -> str:
@@ -7172,138 +6559,6 @@ _DE_STATES = [
 ]
 
 
-def _render_school_holidays_section() -> str:
-    db = connect()
-    entries = db.execute(
-        "SELECT * FROM school_holidays ORDER BY region, date_from"
-    ).fetchall()
-    db.close()
-
-    rows_by_region: dict = {}
-    for e in entries:
-        rows_by_region.setdefault(e["region"], []).append(e)
-
-    trs = ""
-    for region, hols in sorted(rows_by_region.items()):
-        state_name = next((name for rcode, _, name in _DE_STATES if rcode == region), region)
-        for h in hols:
-            trs += (
-                f"<tr>"
-                f"<td style='font-size:12px;color:var(--mu);'>{_html.escape(region)}</td>"
-                f"<td style='font-size:13px;'>{_html.escape(h['name'])}</td>"
-                f"<td style='font-size:13px;'>{h['date_from']}</td>"
-                f"<td style='font-size:13px;'>{h['date_to']}</td>"
-                f"<td><form method='post' action='/admin/school-holidays/delete' style='display:inline;'"
-                f" onsubmit=\"if(!confirm('{t('confirm.delete_school_holiday')}'))return false;sessionStorage.setItem('openAcc','acc-schoolhols')\">"
-                f"<input type='hidden' name='entry_id' value='{h['id']}'>"
-                f"<button class='btn btn-sm danger' type='submit' style='padding:2px 7px;'>×</button>"
-                f"</form></td>"
-                f"</tr>"
-            )
-    if not trs:
-        trs = f"<tr><td colspan='5' style='color:var(--mu);'>Noch keine Schulferien importiert.</td></tr>"
-
-    state_opts = "".join(
-        f'<option value="{api}">{name} ({api})</option>'
-        for _, api, name in _DE_STATES
-    )
-    clear_opts = "".join(
-        f'<option value="{rcode}">{name}</option>'
-        for rcode, _, name in _DE_STATES
-    )
-    cur_year = datetime.date.today().year
-    year_opts = "".join(
-        f'<option value="{y}" {"selected" if y == cur_year else ""}>{y}</option>'
-        for y in range(cur_year - 1, cur_year + 3)
-    )
-
-    return f"""
-    <div class="acc" data-tab="system" id="acc-schoolhols">
-      <button class="acc-hdr" type="button" onclick="accToggle('acc-schoolhols-body')">
-        <span>🎓 Schulferien</span><span class="acc-arr">▼</span>
-      </button>
-      <div class="acc-body" id="acc-schoolhols-body">
-        <div class="acc-inner">
-          <p class="small" style="color:var(--mu);margin-bottom:14px;">
-            Schulferien werden bei wöchentlichen Berufsschultagen automatisch berücksichtigt.
-            Quelle: <a href="https://ferien-api.de" target="_blank">ferien-api.de</a>
-          </p>
-
-          <!-- Fetch von API -->
-          <div style="border:1px solid var(--bd);border-radius:8px;padding:14px;margin-bottom:14px;background:var(--sf);">
-            <div style="font-weight:600;font-size:14px;margin-bottom:10px;">🌐 Online-Import (ferien-api.de)</div>
-            <form method="post" action="/admin/school-holidays/fetch"
-                  onsubmit="sessionStorage.setItem('openAcc','acc-schoolhols')">
-              <div style="display:flex;gap:10px;flex-wrap:wrap;align-items:flex-end;">
-                <div>
-                  <label style="font-size:12px;color:var(--mu);">Bundesland</label>
-                  <select name="state_code" style="display:block;margin-top:4px;font-size:13px;">{state_opts}</select>
-                </div>
-                <div>
-                  <label style="font-size:12px;color:var(--mu);">Jahr</label>
-                  <select name="year" style="display:block;margin-top:4px;font-size:13px;">{year_opts}</select>
-                </div>
-                <div style="display:flex;gap:6px;align-items:flex-end;">
-                  <button class="btn primary btn-sm" type="submit">⬇ Importieren</button>
-                  <label style="font-size:12px;display:flex;align-items:center;gap:4px;cursor:pointer;">
-                    <input type="checkbox" name="replace" value="1"> Vorhandene ersetzen
-                  </label>
-                </div>
-              </div>
-            </form>
-          </div>
-
-          <!-- Manuell hinzufügen -->
-          <div style="border:1px solid var(--bd);border-radius:8px;padding:14px;margin-bottom:14px;background:var(--sf);">
-            <div style="font-weight:600;font-size:14px;margin-bottom:10px;">✏ Manuell hinzufügen</div>
-            <form method="post" action="/admin/school-holidays/add"
-                  onsubmit="sessionStorage.setItem('openAcc','acc-schoolhols')">
-              <div style="display:flex;gap:10px;flex-wrap:wrap;align-items:flex-end;">
-                <div>
-                  <label style="font-size:12px;color:var(--mu);">Region</label>
-                  <select name="region" style="display:block;margin-top:4px;font-size:13px;">{clear_opts}</select>
-                </div>
-                <div style="flex:1;min-width:140px;">
-                  <label style="font-size:12px;color:var(--mu);">Name</label>
-                  <input type="text" name="name" required maxlength="80" placeholder="Sommerferien"
-                         style="display:block;margin-top:4px;">
-                </div>
-                <div>
-                  <label style="font-size:12px;color:var(--mu);">Von</label>
-                  <input type="date" name="date_from" required style="display:block;margin-top:4px;">
-                </div>
-                <div>
-                  <label style="font-size:12px;color:var(--mu);">Bis</label>
-                  <input type="date" name="date_to" required style="display:block;margin-top:4px;">
-                </div>
-                <button class="btn primary btn-sm" type="submit">{t('btn.add')}</button>
-              </div>
-            </form>
-          </div>
-
-          <!-- Vorhandene Einträge -->
-          <div style="font-weight:600;font-size:14px;margin-bottom:8px;">Eingetragene Schulferien ({len(entries)})</div>
-          <div class="table-scroll" style="margin-bottom:12px;">
-            <table style="width:100%;font-size:13px;">
-              <thead><tr><th>Region</th><th>Name</th><th>Von</th><th>Bis</th><th></th></tr></thead>
-              <tbody>{trs}</tbody>
-            </table>
-          </div>
-
-          <!-- Alle löschen für Region -->
-          <form method="post" action="/admin/school-holidays/clear"
-                onsubmit="return confirm('Alle Schulferien für diese Region löschen?')&&(sessionStorage.setItem('openAcc','acc-schoolhols'),true)">
-            <div style="display:flex;gap:8px;align-items:flex-end;">
-              <div>
-                <label style="font-size:12px;color:var(--mu);">Region leeren</label>
-                <select name="region" style="display:block;margin-top:4px;font-size:13px;">{clear_opts}</select>
-              </div>
-              <button class="btn danger btn-sm" type="submit">🗑 Region löschen</button>
-            </div>
-          </form>
-        </div>
-      </div>
-    </div>"""
 
 
 def _render_features_section() -> str:
@@ -7926,19 +7181,6 @@ def _region_picker(field_name: str, current: str, include_default: bool = False)
     )
 
 
-def _bundesland_select(name: str, current: str, include_default: bool = False) -> str:
-    html = f'<select name="{name}" style="font-size:13px;padding:5px 8px;">'
-    if include_default:
-        sel = " selected" if not current else ""
-        html += f'<option value=""{sel}>— Standard verwenden —</option>'
-    for flag, group_label, entries in REGION_GROUPS:
-        html += f'<optgroup label="{_html.escape(flag + " " + group_label)}">'
-        for code, label in entries:
-            sel = " selected" if code == current else ""
-            html += f'<option value="{_html.escape(code)}"{sel}>{_html.escape(label)}</option>'
-        html += "</optgroup>"
-    html += "</select>"
-    return html
 
 
 def _render_regional_section() -> str:
@@ -9501,3 +8743,109 @@ def _render_override_respond(pending, u) -> str:
 
 if __name__ == "__main__":
     app.run(debug=True)
+
+# --- restored: still referenced by other blueprints via cross-import ---
+
+def _build_csv_bytes(headers: list, data: list, delimiter: str = ";") -> bytes:
+    import csv
+    from io import StringIO
+    buf = StringIO()
+    w = csv.writer(buf, delimiter=delimiter, quoting=csv.QUOTE_MINIMAL)
+    w.writerow(headers)
+    w.writerows(data)
+    return buf.getvalue().encode("utf-8-sig")
+
+
+def _exception_banner(day: str, is_blocked_day: bool, exc_row, locked: bool) -> str:
+    if not is_blocked_day:
+        return ""
+    if exc_row is not None:
+        note = exc_row["note"] or ""
+        note_part = f" &ndash; <i style='font-weight:400;'>{note}</i>" if note else ""
+        remove_btn = "" if locked else (
+            f"<form method='post' action='/api/remove-exception' style='display:contents;'>"
+            f"<input type='hidden' name='day' value='{day}'>"
+            f"<button class='btn danger btn-sm' type='submit'>Entfernen</button></form>"
+        )
+        return (
+            f"<div class='exc-banner exc-ok'>"
+            f"<span style='flex:1;min-width:0;'>⚡ <b>Ausnahme aktiv</b>{note_part}"
+            f"<span class='exc-sub'>Zeitblöcke an diesem Wochenende/Feiertag sind erlaubt.</span></span>"
+            f"{remove_btn}</div>"
+        )
+    set_form = "" if locked else (
+        f"<form method='post' action='/api/set-exception' style='display:flex;gap:6px;align-items:center;flex-wrap:wrap;'>"
+        f"<input type='hidden' name='day' value='{day}'>"
+        f"<input name='note' placeholder='Grund (optional)' style='font-size:13px;padding:4px 8px;width:160px;'>"
+        f"<button class='btn primary btn-sm' type='submit'>Ausnahme setzen</button>"
+        f"</form>"
+    )
+    return (
+        f"<div class='exc-banner exc-warn'>"
+        f"<span style='flex:1;min-width:0;'>⚠ <b>Wochenende / Feiertag</b>"
+        f"<span class='exc-sub'>Ausnahme erforderlich, um Zeitblöcke zu erfassen.</span></span>"
+        f"{set_form}</div>"
+    )
+
+
+def _get_weekend_exception(user_id: int, day: str):
+    db = connect()
+    try:
+        return db.execute(
+            "SELECT note FROM weekend_exceptions WHERE user_id=? AND day=?", (user_id, day)
+        ).fetchone()
+    finally:
+        db.close()
+
+
+def _has_weekend_exception(user_id: int, day: str) -> bool:
+    db = connect()
+    try:
+        return bool(db.execute(
+            "SELECT 1 FROM weekend_exceptions WHERE user_id=? AND day=?", (user_id, day)
+        ).fetchone())
+    finally:
+        db.close()
+
+
+def _range_before_start_date(user_id: int, date_from: str, date_to: str) -> "str | None":
+    return _before_start_date(user_id, date_from)
+
+
+def _send_mail(to: str, subject: str, body_text: str, attachment_name: str, attachment_bytes: bytes) -> None:
+    import smtplib
+    from email.mime.multipart import MIMEMultipart
+    from email.mime.text import MIMEText
+    from email.mime.base import MIMEBase
+    from email import encoders
+
+    cfg = _get_mail_config()
+    server    = cfg.get("mail_server", "")
+    port      = int(cfg.get("mail_port") or "587")
+    username  = cfg.get("mail_username", "")
+    password  = cfg.get("mail_password", "")
+    from_addr = cfg.get("mail_from") or username
+
+    if not server or not username:
+        raise RuntimeError("SMTP nicht konfiguriert (Mailserver / Benutzername fehlt).")
+    if not password:
+        raise RuntimeError("SMTP-Passwort nicht konfiguriert.")
+
+    msg = MIMEMultipart()
+    msg["From"]    = from_addr
+    msg["To"]      = to
+    msg["Subject"] = subject
+    msg.attach(MIMEText(body_text, "plain", "utf-8"))
+
+    part = MIMEBase("text", "csv")
+    part.set_payload(attachment_bytes)
+    encoders.encode_base64(part)
+    part.add_header("Content-Disposition", f'attachment; filename="{attachment_name}"')
+    msg.attach(part)
+
+    with smtplib.SMTP(server, port, timeout=10) as s:
+        s.ehlo()
+        s.starttls()
+        s.login(username, password)
+        s.sendmail(username, [to], msg.as_string())
+
