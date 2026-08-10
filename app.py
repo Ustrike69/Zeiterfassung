@@ -39,7 +39,7 @@ from blueprints.ai_assistant import ai_assistant_bp
 from blueprints.passkeys import passkeys_bp
 
 
-APP_VERSION = "v3.1.0.dev1"
+APP_VERSION = "v3.1.0.dev2"
 
 IS_DEV = os.environ.get("ZEITERFASSUNG_DEV_MODE") == "1"
 if IS_DEV:
@@ -1089,9 +1089,11 @@ def _apply_auto_breaks_if_needed(span_minutes: int, break_minutes: int) -> int:
 
 # --- Sollstunden-Override (pro Tag, pro User) ---
 
-def _ensure_expected_override_schema() -> None:
+def _ensure_expected_override_schema(db=None) -> None:
     """Per-user per-day override for Soll minutes (expected time)."""
-    db = connect()
+    _own_conn = db is None
+    if _own_conn:
+        db = connect()
     cur = db.cursor()
     cur.execute(
         """
@@ -1106,13 +1108,16 @@ def _ensure_expected_override_schema() -> None:
         """
     )
     db.commit()
-    db.close()
+    if _own_conn:
+        db.close()
 
 
-def _get_expected_override_minutes(user_id: int, iso_day: str):
-    db = connect()
+def _get_expected_override_minutes(user_id: int, iso_day: str, db=None):
+    _own_conn = db is None
+    if _own_conn:
+        db = connect()
     try:
-        _ensure_expected_override_schema()
+        _ensure_expected_override_schema(db)
         r = db.execute(
             "SELECT expected_minutes FROM user_expected_overrides WHERE user_id=? AND day=?",
             (int(user_id), str(iso_day)),
@@ -1121,7 +1126,8 @@ def _get_expected_override_minutes(user_id: int, iso_day: str):
             return None
         return int(r["expected_minutes"])
     finally:
-        db.close()
+        if _own_conn:
+            db.close()
 
 
 def _set_expected_override_minutes(user_id: int, iso_day: str, minutes):
@@ -1764,8 +1770,8 @@ def _get_calendar_day_row(iso_day: str) -> dict:
     return d
 
 
-def _blocked_by_calendar(iso_day: str, user_id=None) -> bool:
-    return _is_weekend(iso_day) or _is_holiday(iso_day, user_id)
+def _blocked_by_calendar(iso_day: str, user_id=None, db=None) -> bool:
+    return _is_weekend(iso_day) or _is_holiday(iso_day, user_id, db=db)
 
 
 def _week_dates_from(iso_day: str):
@@ -1782,21 +1788,23 @@ def _mask_allows(mask: int, weekday: int) -> bool:
     return bool(int(mask) & _workday_bit(int(weekday)))
 
 
-def _absence_on_day(user_id: int, iso_day: str) -> bool:
+def _absence_on_day(user_id: int, iso_day: str, db=None) -> bool:
     cols = _table_cols("absences") if "absences" in _table_cols.__globals__ else set()
     # If table doesn't exist, no absence
     if not cols:
-        db = connect()
+        _chk_db = connect()
         try:
-            db.execute("SELECT 1 FROM absences LIMIT 1")
+            _chk_db.execute("SELECT 1 FROM absences LIMIT 1")
         except Exception:
-            db.close()
+            _chk_db.close()
             return False
         else:
-            db.close()
+            _chk_db.close()
             cols = _table_cols("absences")
 
-    db = connect()
+    _own_conn = db is None
+    if _own_conn:
+        db = connect()
     try:
         if "day" in cols:
             row = db.execute("SELECT 1 FROM absences WHERE user_id=? AND day=? LIMIT 1", (user_id, iso_day)).fetchone()
@@ -1819,7 +1827,8 @@ def _absence_on_day(user_id: int, iso_day: str) -> bool:
         # fallback: no compatible columns -> treat as none
         return False
     finally:
-        db.close()
+        if _own_conn:
+            db.close()
 
 
 def _user_has_absence_today(user_id: int) -> bool:
@@ -1933,13 +1942,15 @@ def _special_opening_cap_minutes(user_id: int, iso_day: str):
     return min(caps) if caps else None
 
 
-def _special_opening_actual_minutes(user_id: int, iso_day: str):
+def _special_opening_actual_minutes(user_id: int, iso_day: str, db=None):
     """Liefert die tatsächliche Sonderöffnungszeit-Fensterdauer in
     Minuten für den Tag, falls eine Sonderöffnungszeit für ein Team des
     Users existiert — unabhängig vom hours_mode (im Gegensatz zu
     _special_opening_cap_minutes, das nur bei 'adjust' greift). Gibt
     None zurück wenn keine Sonderöffnungszeit vorliegt."""
-    db = connect()
+    _own_conn = db is None
+    if _own_conn:
+        db = connect()
     try:
         rows = db.execute("""
             SELECT s.time_from, s.time_to FROM special_opening_hours s
@@ -1949,7 +1960,8 @@ def _special_opening_actual_minutes(user_id: int, iso_day: str):
     except Exception:
         return None
     finally:
-        db.close()
+        if _own_conn:
+            db.close()
     if not rows:
         return None
     durations = []
@@ -1963,12 +1975,14 @@ def _special_opening_actual_minutes(user_id: int, iso_day: str):
     return min(durations) if durations else None
 
 
-def _staffing_override_actual_minutes(user_id: int, iso_day: str):
+def _staffing_override_actual_minutes(user_id: int, iso_day: str, db=None):
     """Liefert die Dauer (Minuten) eines Sondereinsatz-Slots
     (staffing_overrides) für den Tag, falls vorhanden — unabhängig
     davon ob durch Admin-Zuweisung oder Dienst-Tausch entstanden.
     Gibt None zurück wenn kein Sondereinsatz vorliegt."""
-    db = connect()
+    _own_conn = db is None
+    if _own_conn:
+        db = connect()
     try:
         rows = db.execute("""
             SELECT ss.time_from, ss.time_to
@@ -1978,7 +1992,8 @@ def _staffing_override_actual_minutes(user_id: int, iso_day: str):
     except Exception:
         return None
     finally:
-        db.close()
+        if _own_conn:
+            db.close()
     if not rows:
         return None
     total = 0
@@ -1992,8 +2007,8 @@ def _staffing_override_actual_minutes(user_id: int, iso_day: str):
     return total if total > 0 else None
 
 
-def _expected_minutes_for_day(user_id: int, iso_day: str) -> int:
-    base = _expected_minutes_for_day_base(user_id, iso_day)
+def _expected_minutes_for_day(user_id: int, iso_day: str, db=None) -> int:
+    base = _expected_minutes_for_day_base(user_id, iso_day, db=db)
     if base <= 0:
         return base
     cap = _special_opening_cap_minutes(user_id, iso_day)
@@ -2002,14 +2017,14 @@ def _expected_minutes_for_day(user_id: int, iso_day: str) -> int:
     return base
 
 
-def _expected_minutes_for_day_base(user_id: int, iso_day: str) -> int:
+def _expected_minutes_for_day_base(user_id: int, iso_day: str, db=None) -> int:
     # manual override has priority (if set)
-    ov = _get_expected_override_minutes(user_id, iso_day)
+    ov = _get_expected_override_minutes(user_id, iso_day, db=db)
     if ov is not None:
         return max(0, int(ov))
-    sched = _normalize_schedule(_get_user_schedule_for_day(user_id, iso_day))
+    sched = _normalize_schedule(_get_user_schedule_for_day(user_id, iso_day, db=db))
 
-    if int(sched.get("block_weekends_holidays", 1)) == 1 and _blocked_by_calendar(iso_day, user_id):
+    if int(sched.get("block_weekends_holidays", 1)) == 1 and _blocked_by_calendar(iso_day, user_id, db=db):
         return 0
 
     d = datetime.date.fromisoformat(iso_day)
@@ -2019,12 +2034,12 @@ def _expected_minutes_for_day_base(user_id: int, iso_day: str) -> int:
     if not _mask_allows(mask, wd):
         return 0
 
-    if _absence_on_day(user_id, iso_day):
+    if _absence_on_day(user_id, iso_day, db=db):
         return 0
 
     # Berufsschule: Soll=0 (Ganztag) oder reduziert (Halbtag)
     voc = _get_vocational_school_entry(user_id, iso_day)
-    if voc and not _is_holiday(iso_day, user_id):
+    if voc and not _is_holiday(iso_day, user_id, db=db):
         # Schulferien nur bei wöchentlichem BS-Tag relevant (Blockunterricht läuft durch)
         if voc["schedule_type"] == "weekly" and _is_school_holiday(iso_day, user_id):
             pass  # Ferientag → normaler Arbeitstag
@@ -2044,17 +2059,20 @@ def _expected_minutes_for_day_base(user_id: int, iso_day: str) -> int:
     if mode == "daily":
         sched_id = sched.get("id")
         if sched_id:
-            _db2 = connect()
+            _own_conn2 = db is None
+            _db2 = connect() if _own_conn2 else db
             _blocks = _db2.execute(
                 "SELECT time_from, time_to FROM schedule_daily_blocks "
                 "WHERE schedule_id=? AND weekday=? ORDER BY sort_order",
                 (sched_id, wd)
             ).fetchall()
-            _db2.close()
+            if _own_conn2:
+                _db2.close()
             if _blocks:
                 # Check nth-week exceptions first — they override normal blocks
                 week_num = (d.day - 1) // 7 + 1
-                _db3 = connect()
+                _own_conn3 = db is None
+                _db3 = connect() if _own_conn3 else db
                 try:
                     _exceptions = _db3.execute(
                         "SELECT nth_weeks, time_from, time_to FROM schedule_exceptions "
@@ -2064,7 +2082,8 @@ def _expected_minutes_for_day_base(user_id: int, iso_day: str) -> int:
                 except Exception:
                     _exceptions = []
                 finally:
-                    _db3.close()
+                    if _own_conn3:
+                        _db3.close()
                 for exc in _exceptions:
                     weeks = [int(w) for w in exc["nth_weeks"].split(",") if w.strip()]
                     if week_num in weeks:
@@ -2448,9 +2467,11 @@ def _get_user_schedule_current(user_id: int) -> dict:
         d['weekly_minutes'] = d['week_minutes']
     return d
 
-def _get_user_schedule_for_day(user_id: int, iso_day: str) -> dict:
+def _get_user_schedule_for_day(user_id: int, iso_day: str, db=None) -> dict:
     """Return schedule applicable for a given ISO date (YYYY-MM-DD)."""
-    db = connect()
+    _own_conn = db is None
+    if _own_conn:
+        db = connect()
     row = db.execute(
         """
         SELECT * FROM user_schedules
@@ -2460,7 +2481,8 @@ def _get_user_schedule_for_day(user_id: int, iso_day: str) -> dict:
         """,
         (user_id, iso_day),
     ).fetchone()
-    db.close()
+    if _own_conn:
+        db.close()
     if not row:
         return _get_user_schedule_current(user_id)
     return _normalize_schedule(dict(row))
@@ -2997,12 +3019,15 @@ def _sched_form_html(sched, action_url: str, back_url: str, show_auto_breaks: bo
       </script>"""
 
 
-def _get_user_holiday_region(user_id=None) -> str:
+def _get_user_holiday_region(user_id=None, db=None) -> str:
     if user_id:
         try:
-            db = connect()
+            _own_conn = db is None
+            if _own_conn:
+                db = connect()
             row = db.execute("SELECT holiday_region FROM users WHERE id=?", (user_id,)).fetchone()
-            db.close()
+            if _own_conn:
+                db.close()
             if row and row["holiday_region"]:
                 return row["holiday_region"]
         except Exception:
@@ -3011,15 +3036,18 @@ def _get_user_holiday_region(user_id=None) -> str:
     return cfg.get("default_holiday_region") or "DE-NW"
 
 
-def _is_holiday(iso_day: str, user_id=None) -> bool:
+def _is_holiday(iso_day: str, user_id=None, db=None) -> bool:
     try:
-        region = _get_user_holiday_region(user_id)
-        db = connect()
+        region = _get_user_holiday_region(user_id, db=db)
+        _own_conn = db is None
+        if _own_conn:
+            db = connect()
         r = db.execute(
             "SELECT is_holiday FROM calendar_days WHERE day=? AND region=?",
             (iso_day, region),
         ).fetchone()
-        db.close()
+        if _own_conn:
+            db.close()
         return bool(r and int(r["is_holiday"]) == 1)
     except Exception:
         return False
@@ -3473,9 +3501,11 @@ def _get_uncontoured_days(user_id: int, year: int) -> set:
 # Stundensaldo / Saldo
 # -------------------------
 
-def _actual_minutes_for_day(user_id: int, iso_day: str) -> int:
+def _actual_minutes_for_day(user_id: int, iso_day: str, db=None) -> int:
     """Return worked minutes for a day from time_blocks (preferred) or time_entries."""
-    db = connect()
+    _own_conn = db is None
+    if _own_conn:
+        db = connect()
     try:
         cols_tb = set()
         try:
@@ -3497,13 +3527,13 @@ def _actual_minutes_for_day(user_id: int, iso_day: str) -> int:
                 _ts = _get_user_team_settings(user_id)
                 _vf = _ts.get("time_tracking_mode_valid_from")
                 if _ts["time_tracking_mode"] == "deviation" and (not _vf or iso_day >= _vf):
-                    _override_actual = _staffing_override_actual_minutes(user_id, iso_day)
+                    _override_actual = _staffing_override_actual_minutes(user_id, iso_day, db=db)
                     if _override_actual is not None:
                         return _override_actual
-                    _special_actual = _special_opening_actual_minutes(user_id, iso_day)
+                    _special_actual = _special_opening_actual_minutes(user_id, iso_day, db=db)
                     if _special_actual is not None:
                         return _special_actual
-                    return _expected_minutes_for_day(user_id, iso_day)
+                    return _expected_minutes_for_day(user_id, iso_day, db=db)
             total = 0
             for r in rows:
                 try:
@@ -3538,7 +3568,8 @@ def _actual_minutes_for_day(user_id: int, iso_day: str) -> int:
 
         return 0
     finally:
-        db.close()
+        if _own_conn:
+            db.close()
 
 
 def _iter_days(start_iso: str, end_iso: str):
@@ -3646,48 +3677,51 @@ def _month_start_end(year: int, month: int):
     return first.isoformat(), last.isoformat()
 
 
-def _calc_balance_end_at(user_id: int, end_iso: str) -> int:
+def _calc_balance_end_at(user_id: int, end_iso: str, db=None) -> int:
     """Saldo bis zu einem Datum (inkl.) – identische Logik wie balance_view (_iter_days)."""
-    d = datetime.date.fromisoformat(end_iso)
-    year_start = datetime.date(d.year, 1, 1).isoformat()
-    tracking_start = _get_tracking_start(user_id)
-    if tracking_start:
-        year_start = max(year_start, tracking_start)
-
-    start_minutes = _get_start_balance_minutes(user_id)
+    _own_conn = db is None
+    if _own_conn:
+        db = connect()
     try:
-        _rdb = connect()
-        _rrow = _rdb.execute("SELECT balance_rollover FROM users WHERE id=?", (user_id,)).fetchone()
-        _rdb.close()
-        _rollover = (_rrow["balance_rollover"] or "manual") if _rrow else "manual"
-    except Exception:
-        _rollover = "manual"
-    running = 0 if _rollover == "forfeit" else int(start_minutes)
-    today_iso = datetime.date.today().isoformat()
-    flextag_ranges = _fetch_flextag_ranges(user_id)
+        d = datetime.date.fromisoformat(end_iso)
+        year_start = datetime.date(d.year, 1, 1).isoformat()
+        tracking_start = _get_tracking_start(user_id)
+        if tracking_start:
+            year_start = max(year_start, tracking_start)
 
-    for iso in _iter_days(year_start, end_iso):
-        expected = int(_expected_minutes_for_day(user_id, iso) or 0)
-        actual = int(_actual_minutes_for_day(user_id, iso) or 0)
-        flextag_min = 0
-        if iso < today_iso and expected == 0 and _is_flextag(iso, flextag_ranges):
-            flextag_min = _scheduled_minutes_ignoring_absence(user_id, iso)
-        running += int(actual - expected - flextag_min)
+        start_minutes = _get_start_balance_minutes(user_id)
+        try:
+            _rrow = db.execute("SELECT balance_rollover FROM users WHERE id=?", (user_id,)).fetchone()
+            _rollover = (_rrow["balance_rollover"] or "manual") if _rrow else "manual"
+        except Exception:
+            _rollover = "manual"
+        running = 0 if _rollover == "forfeit" else int(start_minutes)
+        today_iso = datetime.date.today().isoformat()
+        flextag_ranges = _fetch_flextag_ranges(user_id)
 
-    # Manuelle Korrekturen einrechnen
-    try:
-        _db_adj = connect()
-        _adj = _db_adj.execute(
-            "SELECT COALESCE(SUM(minutes),0) AS total FROM balance_adjustments "
-            "WHERE user_id=? AND adjustment_date BETWEEN ? AND ?",
-            (user_id, year_start, end_iso)
-        ).fetchone()
-        _db_adj.close()
-        running += int(_adj["total"] or 0)
-    except Exception:
-        pass
+        for iso in _iter_days(year_start, end_iso):
+            expected = int(_expected_minutes_for_day(user_id, iso, db=db) or 0)
+            actual = int(_actual_minutes_for_day(user_id, iso, db=db) or 0)
+            flextag_min = 0
+            if iso < today_iso and expected == 0 and _is_flextag(iso, flextag_ranges):
+                flextag_min = _scheduled_minutes_ignoring_absence(user_id, iso)
+            running += int(actual - expected - flextag_min)
 
-    return int(running)
+        # Manuelle Korrekturen einrechnen
+        try:
+            _adj = db.execute(
+                "SELECT COALESCE(SUM(minutes),0) AS total FROM balance_adjustments "
+                "WHERE user_id=? AND adjustment_date BETWEEN ? AND ?",
+                (user_id, year_start, end_iso)
+            ).fetchone()
+            running += int(_adj["total"] or 0)
+        except Exception:
+            pass
+
+        return int(running)
+    finally:
+        if _own_conn:
+            db.close()
 
 
 
@@ -6788,8 +6822,12 @@ def _render_admin_overtime_section_content(u=None) -> str:
 
     # Balances
     balances: dict[int, int] = {}
-    for u_row in active_users:
-        balances[u_row["id"]] = _calc_balance_end_at(u_row["id"], today_iso)
+    _bal_db = connect()
+    try:
+        for u_row in active_users:
+            balances[u_row["id"]] = _calc_balance_end_at(u_row["id"], today_iso, db=_bal_db)
+    finally:
+        _bal_db.close()
 
     # --- Table rows ---
     def_plus_mins  = _h_to_mins(def_plus_h)
