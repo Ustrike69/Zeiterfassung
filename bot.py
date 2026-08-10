@@ -1097,6 +1097,7 @@ async def cmd_start(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
         await update.message.reply_text("Kein Zugriff. Bitte Admin kontaktieren.")
         return
     is_admin = _is_bot_admin(tid)
+    own_uid = _get_user_id(tid)
     text = (
         "👋 *Zeiterfassung Bot*\n\n"
         "*Freitext-Eingabe:*\n"
@@ -1109,9 +1110,11 @@ async def cmd_start(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
         "/heute — Heutige Zeiteinträge\n"
         "/fehlend — Fehlende Einträge\n"
         "/kontierung — Kontierungsübersicht\n"
+        "/schichten — Nächste geplante Schichten\n"
         "/bericht — Stundensaldo Monatsübersicht\n"
         "/bericht jahr — Stundensaldo ganzes Jahr\n"
         "/abwesenheiten — Abwesenheitsliste aktuelles Jahr\n"
+        "/rente — Rentenberechnung\n"
         "/user — Aktiver Benutzer\n"
         "\n*Abend-Erinnerung:*\n"
         "Schreib _erinnerung_ (Status), _erinnerung an_, _erinnerung aus_ oder _erinnerung 19:30_\n"
@@ -1210,6 +1213,93 @@ async def cmd_heute(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
         if expected > 0:
             lines.append(f"Soll: *{_fmt_minutes(expected)}*")
     await update.message.reply_text("\n".join(lines), parse_mode="Markdown")
+
+
+async def cmd_schichten(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    ok, uid = await _check_auth(update, context)
+    if not ok:
+        return
+    from app import _slot_applies_on_date
+    db = connect()
+    try:
+        # Alle Teams des Users mit aktivem Besetzungsplan
+        plans = db.execute("""
+            SELECT DISTINCT sp.id, sp.team_id FROM staffing_plans sp
+            JOIN user_teams ut ON ut.team_id=sp.team_id
+            WHERE ut.user_id=? AND sp.active=1
+        """, (uid,)).fetchall()
+
+        if not plans:
+            await update.message.reply_text("Du bist keinem Team mit aktivem Besetzungsplan zugeordnet.")
+            return
+
+        today = datetime.date.today()
+        end_range = today + datetime.timedelta(days=14)
+        lines = []
+
+        for plan in plans:
+            slots = db.execute(
+                "SELECT * FROM staffing_slots WHERE plan_id=?", (plan["id"],)
+            ).fetchall()
+
+            # Overrides (Sondereinsätze) im Zeitraum für diesen User
+            overrides = db.execute("""
+                SELECT so.iso_date, ss.label, ss.time_from, ss.time_to
+                FROM staffing_overrides so JOIN staffing_slots ss ON ss.id=so.slot_id
+                WHERE so.plan_id=? AND so.user_id=? AND so.status IN ('assigned','confirmed')
+                  AND so.iso_date BETWEEN ? AND ?
+            """, (plan["id"], uid, today.isoformat(), end_range.isoformat())).fetchall()
+
+            d = today
+            while d <= end_range:
+                iso = d.isoformat()
+                for slot in slots:
+                    if _slot_applies_on_date(dict(slot), iso, plan_id=plan["id"]):
+                        # Prüfen ob User in diesem Slot regulär eingeteilt ist
+                        # (auto_derive: jedes Team-Mitglied automatisch;
+                        #  sonst explizite Zuweisung prüfen)
+                        auto_derive = db.execute(
+                            "SELECT auto_derive FROM staffing_plans WHERE id=?", (plan["id"],)
+                        ).fetchone()
+                        is_assigned = False
+                        if auto_derive and auto_derive["auto_derive"]:
+                            is_assigned = True
+                        else:
+                            a = db.execute(
+                                "SELECT 1 FROM staffing_assignments WHERE slot_id=? AND user_id=?",
+                                (slot["id"], uid)
+                            ).fetchone()
+                            is_assigned = bool(a)
+
+                        if is_assigned:
+                            # Abwesenheit an dem Tag prüfen
+                            absent = db.execute(
+                                "SELECT 1 FROM absences WHERE user_id=? AND date_from<=? AND date_to>=?",
+                                (uid, iso, iso)
+                            ).fetchone()
+                            if not absent:
+                                lines.append((iso, slot["label"], slot["time_from"], slot["time_to"]))
+                d += datetime.timedelta(days=1)
+
+            for o in overrides:
+                lines.append((o["iso_date"], f'{o["label"]} ⭐', o["time_from"], o["time_to"]))
+
+        lines = sorted(set(lines))[:10]
+    finally:
+        db.close()
+
+    if not lines:
+        await update.message.reply_text("📅 Keine geplanten Schichten in den nächsten 14 Tagen.")
+        return
+
+    _wd_names = ["Mo", "Di", "Mi", "Do", "Fr", "Sa", "So"]
+    text = "📅 *Deine nächsten Schichten:*\n\n"
+    for iso, label, tf, tt in lines:
+        d = datetime.date.fromisoformat(iso)
+        wd = _wd_names[d.weekday()]
+        text += f"{wd} {d.strftime('%d.%m.')} — {label} {tf or ''}–{tt or ''}\n"
+
+    await update.message.reply_text(text, parse_mode="Markdown")
 
 
 async def cmd_fehlend(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
@@ -2619,6 +2709,7 @@ def main() -> None:
     app.add_handler(CommandHandler("saldo", cmd_saldo))
     app.add_handler(CommandHandler("urlaub", cmd_urlaub))
     app.add_handler(CommandHandler("heute", cmd_heute))
+    app.add_handler(CommandHandler("schichten", cmd_schichten))
     app.add_handler(CommandHandler("fehlend", cmd_fehlend))
     app.add_handler(CommandHandler("kontierung", cmd_kontierung))
     app.add_handler(CommandHandler("bericht", cmd_bericht))
