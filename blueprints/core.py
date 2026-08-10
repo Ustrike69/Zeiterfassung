@@ -2091,6 +2091,31 @@ function filterHelp(q){{
             <b>Settings backup</b>: mail and bot configuration as JSON (without passwords).<br>
             <b>User export/import</b>: transfer individual users with time entries and absences.</p>
           </div>"""
+        _team_admin_help_en = """
+          <div class="help-entry">
+            <b>⚙️ Team settings</b>
+            <p>Under <em>Admin → Planning → Teams</em>, configurable per team: custom name for <b>"Flex day"</b>, time tracking mode (<em>record daily</em> or <em>deviations from the schedule only</em>), business trips on/off, cost accounting on/off, default language for new members, force fixed schedule blocks, whether employees may edit their own schedule. team_admin uses the separate team settings wizard for this (no new team, only settings of their own team).</p>
+          </div>
+          <div class="help-entry">
+            <b>🔐 Per-employee permissions</b>
+            <p>In the <em>"Permissions"</em> accordion when editing a user, you define whether an employee may adjust their own <b>vacation entitlement</b>, <b>vacation carryover</b>, <b>schedule</b>, or <b>starting flex time balance</b>. Default: only team_admin or higher may do this. The permission matrix (<em>Admin → User management → 🔐 Permission matrix</em>) shows who can do what at a glance.</p>
+          </div>
+          <div class="help-entry">
+            <b>🕒 Special opening hours</b>
+            <p>Under <em>Admin → Planning → Special opening hours</em>, a deviating time window can be set for a specific day (e.g. inventory, company outing). You choose exactly which slots are affected (empty selection = whole day). It also matters what happens to the target hours: <b>"Adjust target"</b> limits the daily target to the window length, <b>"Keep target"</b> leaves the target unchanged and the difference goes into the flex time account. After saving, you can still manually adjust per employee who is present or excluded despite the special opening hours. In the plan (day/week/month), the affected day is clearly marked with 🕒.</p>
+          </div>
+          <div class="help-entry">
+            <b>⏱️ Request overtime reduction</b>
+            <p>Directly from the staffing plan (⏱️ icon next to a present employee) or via user editing, an overtime reduction request can be sent for a specific day. If the employee accepts it in their <em>Inbox</em>, a <b>flex day</b> is automatically booked for that day (deducted from the flex time balance instead of the vacation allowance).</p>
+          </div>
+          <div class="help-entry">
+            <b>👑 Assign lead</b>
+            <p>In the team settings wizard, a checkbox overview is used to define who is a lead (or the team-specific label, e.g. "Doctor"). Team assignment itself can only be changed by the system admin.</p>
+          </div>
+          <div class="help-entry">
+            <b>🔄 Assignment even without shortage</b>
+            <p>In the staffing plan, team_admin/time manager can also assign or arrange cover on days with full staffing — no longer only when understaffed.</p>
+          </div>""" if (is_team_admin(_u_for_help) or _is_sysadm_help) else ""
         admin_section_en = ""
         if is_admin or is_timemanager(_u_for_help):
             admin_section_en = f"""
@@ -2126,6 +2151,11 @@ function filterHelp(q){{
             <b>Vacation overview &amp; limit</b>
             <p>Under <em>Admin → User overviews → Vacation</em>, all users are listed with entitlement, carryover, used and remaining vacation.</p>
           </div>
+          <div class="help-entry">
+            <b>🕐 Time tracking history</b>
+            <p>Who recorded or changed which time block, and when, is fully traceable (including edits made by an admin on behalf of a user — "via impersonate" is noted). Under <em>Admin → User overviews → Edit user → 🕐 History</em>.</p>
+          </div>
+          {_team_admin_help_en}
         </div>
       </div>
     </div>"""
@@ -2615,6 +2645,38 @@ function filterHelp(q){{
     <div class="help-entry">
       <b>Backup encryption</b>
       <p>Full backups can be encrypted with a password (AES via Fernet). The password is <em>not stored</em> — if lost, the backup cannot be decrypted. Keep it separately from the backup file.</p>
+    </div>
+  </div></div>
+</div>
+
+<div class="acc help-acc">
+  <button class="acc-hdr" type="button" onclick="haccToggle(this)">
+    <span>🆕 New Features</span><span class="acc-arr">▼</span>
+  </button>
+  <div class="acc-body"><div class="acc-inner">
+    <div class="help-entry">
+      <b>📅 My Shifts</b>
+      <p>Personal schedule (list + calendar) under <em>My Shifts</em>. Shows regular working hours, vocational school days and special assignments. Browsable in the list (◀/▶/Today).</p>
+    </div>
+    <div class="help-entry">
+      <b>📅 Team Calendar</b>
+      <p>Calendar view of all absences of your own team under <em>Team Calendar</em>, color-coded per person.</p>
+    </div>
+    <div class="help-entry">
+      <b>📬 Inbox (Shift Swap, Special Assignment, Overtime Reduction)</b>
+      <p>Central collection point under <em>Inbox</em> for all requests that need a response: offer your own shift for swap (targeted at a specific person or open to the team), special assignment confirmations, and overtime reduction requests from an admin to accept/decline. A red counter on the <b>Inbox</b> button shows pending entries.</p>
+    </div>
+    <div class="help-entry">
+      <b>🔑 Passkeys (Face ID / Fingerprint)</b>
+      <p>Under <em>Settings → Security</em>, passkeys can be registered to sign in in the future without a password using Face ID, fingerprint, or a security key. Multiple devices at once are possible, each removable individually. On the login page via the <b>"Sign in with passkey"</b> button.</p>
+    </div>
+    <div class="help-entry">
+      <b>💬 AI Assistant</b>
+      <p>Chat icon at the bottom right on every page. Can answer questions about the app and change your own settings (language, cost accounting, automatic breaks) on request. Requires an Anthropic API key set up by the admin.</p>
+    </div>
+    <div class="help-entry">
+      <b>🏠 Home Button</b>
+      <p>On every page, next to <b>"Back"</b>, the Home button leads directly to the overview.</p>
     </div>
   </div></div>
 </div>
