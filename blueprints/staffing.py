@@ -608,6 +608,46 @@ def shift_swap_request():
     """, (plan_id, slot_id, iso_date, u["id"], target_user_id, note))
     db.commit()
     db.close()
+
+    from app import _send_mail_simple, _get_base_url, _feature_enabled, _send_tg_message
+
+    db2 = connect()
+    if target_user_id:
+        recipients = db2.execute(
+            "SELECT id, email FROM users WHERE id=? AND is_active=1", (target_user_id,)
+        ).fetchall()
+    else:
+        recipients = db2.execute("""
+            SELECT DISTINCT u2.id, u2.email FROM users u2
+            JOIN user_teams ut ON ut.user_id=u2.id
+            JOIN staffing_plans sp ON sp.team_id=ut.team_id
+            WHERE sp.id=? AND u2.id!=? AND u2.is_active=1
+        """, (plan_id, u["id"])).fetchall()
+    slot = db2.execute("SELECT label FROM staffing_slots WHERE id=?", (slot_id,)).fetchone()
+    db2.close()
+
+    if _feature_enabled("email_notifications"):
+        for r in recipients:
+            if r["email"]:
+                try:
+                    _send_mail_simple(
+                        r["email"],
+                        "Neue Tauschanfrage",
+                        f"{u.get('display_name') or u.get('username')} möchte die Schicht "
+                        f"'{slot['label'] if slot else '?'}' am {iso_date} tauschen. "
+                        f"Details im Postfach der App: {_get_base_url()}/staffing/swaps"
+                    )
+                except Exception:
+                    pass
+            try:
+                _send_tg_message(
+                    r["id"],
+                    f"🔄 Neue Tauschanfrage für {iso_date} ({slot['label'] if slot else '?'}) — "
+                    f"prüfe dein Postfach in der App."
+                )
+            except Exception:
+                pass
+
     add_flash("Tauschanfrage erstellt.", "success")
     return redirect("/staffing/swaps")
 
@@ -649,6 +689,28 @@ def shift_swap_accept(swap_id: int):
     )
     db.commit()
     db.close()
+
+    from app import _send_mail_simple, _get_base_url, _feature_enabled, _send_tg_message
+    db3 = connect()
+    requester = db3.execute(
+        "SELECT email FROM users WHERE id=?", (sw["requester_user_id"],)
+    ).fetchone()
+    db3.close()
+    if requester and requester["email"] and _feature_enabled("email_notifications"):
+        try:
+            _send_mail_simple(
+                requester["email"],
+                "Tausch angenommen",
+                f"{u.get('display_name') or u.get('username')} hat deine Tauschanfrage für "
+                f"{sw['iso_date']} angenommen."
+            )
+        except Exception:
+            pass
+    try:
+        _send_tg_message(sw["requester_user_id"], f"✅ Dein Tausch für {sw['iso_date']} wurde angenommen.")
+    except Exception:
+        pass
+
     add_flash("Tausch übernommen — du bist jetzt für diese Schicht eingeteilt.", "success")
     return redirect("/staffing/swaps")
 
@@ -698,6 +760,28 @@ def overtime_reduction_accept(req_id: int):
     )
     db.commit()
     db.close()
+
+    from app import _send_mail_simple, _feature_enabled, _send_tg_message
+    db4 = connect()
+    requester = db4.execute(
+        "SELECT email FROM users WHERE id=?", (req["requested_by"],)
+    ).fetchone()
+    db4.close()
+    if requester and requester["email"] and _feature_enabled("email_notifications"):
+        try:
+            _send_mail_simple(
+                requester["email"],
+                "Überstundenabbau angenommen",
+                f"{u.get('display_name') or u.get('username')} hat den Überstundenabbau "
+                f"am {req['day']} angenommen."
+            )
+        except Exception:
+            pass
+    try:
+        _send_tg_message(req["requested_by"], f"✅ Überstundenabbau am {req['day']} wurde angenommen.")
+    except Exception:
+        pass
+
     add_flash("Überstundenabbau gebucht — Flextag für diesen Tag eingetragen.", "success")
     return redirect("/staffing/swaps")
 
@@ -709,6 +793,10 @@ def overtime_reduction_decline(req_id: int):
     bootstrap()
     u = current_user()
     db = connect()
+    req = db.execute(
+        "SELECT * FROM overtime_reduction_requests WHERE id=? AND user_id=? AND status='pending'",
+        (req_id, u["id"])
+    ).fetchone()
     db.execute(
         "UPDATE overtime_reduction_requests SET status='declined', resolved_at=datetime('now') "
         "WHERE id=? AND user_id=? AND status='pending'",
@@ -716,6 +804,29 @@ def overtime_reduction_decline(req_id: int):
     )
     db.commit()
     db.close()
+
+    if req:
+        from app import _send_mail_simple, _feature_enabled, _send_tg_message
+        db4 = connect()
+        requester = db4.execute(
+            "SELECT email FROM users WHERE id=?", (req["requested_by"],)
+        ).fetchone()
+        db4.close()
+        if requester and requester["email"] and _feature_enabled("email_notifications"):
+            try:
+                _send_mail_simple(
+                    requester["email"],
+                    "Überstundenabbau abgelehnt",
+                    f"{u.get('display_name') or u.get('username')} hat den Überstundenabbau "
+                    f"am {req['day']} abgelehnt."
+                )
+            except Exception:
+                pass
+        try:
+            _send_tg_message(req["requested_by"], f"❌ Überstundenabbau am {req['day']} wurde abgelehnt.")
+        except Exception:
+            pass
+
     add_flash("Anfrage abgelehnt.", "success")
     return redirect("/staffing/swaps")
 
