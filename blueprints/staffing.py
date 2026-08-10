@@ -479,7 +479,62 @@ def shift_swaps_list():
           AND (sw.target_user_id=? OR (sw.target_user_id IS NULL AND sp.team_id IN ({_team_ph})))
         ORDER BY sw.iso_date
     """, (u["id"], u["id"], *my_team_ids)).fetchall()
+
+    # Offene Sondereinsatz-Bestätigungen (staffing_overrides mit
+    # require_confirm=1, noch nicht bestätigt/abgelehnt -> status='pending')
+    pending_overrides = db.execute("""
+        SELECT so.*, ss.label as slot_label, sp.name as plan_name
+        FROM staffing_overrides so
+        JOIN staffing_slots ss ON ss.id=so.slot_id
+        JOIN staffing_plans sp ON sp.id=so.plan_id
+        WHERE so.user_id=? AND so.status='pending' AND so.require_confirm=1
+        ORDER BY so.iso_date
+    """, (u["id"],)).fetchall()
+
+    # Offene Überstundenabbau-Anfragen
+    pending_overtime = db.execute("""
+        SELECT otr.*, ru.username as requester_username, ru.display_name as requester_display_name
+        FROM overtime_reduction_requests otr
+        JOIN users ru ON ru.id=otr.requested_by
+        WHERE otr.user_id=? AND otr.status='pending'
+        ORDER BY otr.day
+    """, (u["id"],)).fetchall()
+
     db.close()
+
+    _override_html = "".join(
+        f'<div style="padding:8px 0;border-bottom:1px solid var(--bd);display:flex;'
+        f'justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px;">'
+        f'<span>⭐ {_fmt_date_de(o["iso_date"])} · {_html.escape(o["slot_label"])} '
+        f'({_html.escape(o["plan_name"])})'
+        f'{" · " + _html.escape(o["note"]) if o["note"] else ""}</span>'
+        f'<div style="display:flex;gap:6px;">'
+        f'<form method="post" action="/staffing/override/respond" style="display:inline;">'
+        f'<input type="hidden" name="override_id" value="{o["id"]}">'
+        f'<input type="hidden" name="action" value="confirm">'
+        f'<button class="btn btn-sm primary" type="submit">Bestätigen</button></form>'
+        f'<form method="post" action="/staffing/override/respond" style="display:inline;">'
+        f'<input type="hidden" name="override_id" value="{o["id"]}">'
+        f'<input type="hidden" name="action" value="decline">'
+        f'<button class="btn btn-sm danger" type="submit">Ablehnen</button></form>'
+        f'</div></div>'
+        for o in pending_overrides
+    )
+
+    _overtime_html = "".join(
+        f'<div style="padding:8px 0;border-bottom:1px solid var(--bd);display:flex;'
+        f'justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px;">'
+        f'<span>⏱️ Überstundenabbau {_fmt_date_de(o["day"])} — '
+        f'angefragt von {_html.escape(o["requester_display_name"] or o["requester_username"])}'
+        f'{" · " + _html.escape(o["note"]) if o["note"] else ""}</span>'
+        f'<div style="display:flex;gap:6px;">'
+        f'<form method="post" action="/staffing/swaps/overtime/{o["id"]}/accept" style="display:inline;">'
+        f'<button class="btn btn-sm primary" type="submit">Annehmen</button></form>'
+        f'<form method="post" action="/staffing/swaps/overtime/{o["id"]}/decline" style="display:inline;">'
+        f'<button class="btn btn-sm danger" type="submit">Ablehnen</button></form>'
+        f'</div></div>'
+        for o in pending_overtime
+    )
 
     def _swap_row(s, is_incoming):
         _who = _html.escape(s["requester_display_name"] or s["requester_username"]) if is_incoming else \
@@ -504,17 +559,30 @@ def shift_swaps_list():
     _in_html = "".join(_swap_row(s, True) for s in incoming) or \
         '<p class="small" style="color:var(--mu);">Keine offenen Anfragen an dich.</p>'
 
+    _extra_sections = ""
+    if _override_html:
+        _extra_sections += f'''
+        <b style="font-size:13px;">⭐ Sondereinsatz-Bestätigungen</b>
+        <div style="margin:8px 0 16px;">{_override_html}</div>
+        '''
+    if _overtime_html:
+        _extra_sections += f'''
+        <b style="font-size:13px;">⏱️ Überstundenabbau-Anfragen</b>
+        <div style="margin:8px 0 16px;">{_overtime_html}</div>
+        '''
+
     body = f"""
     {flash_html()}
     <div class="card">
-      <h3 style="margin-top:0;">🔄 Dienst-Tausch</h3>
+      <h3 style="margin-top:0;">📬 Postfach</h3>
+      {_extra_sections}
       <b style="font-size:13px;">An dich gerichtete / offene Anfragen</b>
       <div style="margin:8px 0 16px;">{_in_html}</div>
       <b style="font-size:13px;">Deine eigenen Anfragen</b>
       <div style="margin-top:8px;">{_my_html}</div>
     </div>
     """
-    return render_template_string(layout("Dienst-Tausch", body, u, APP_VERSION))
+    return render_template_string(layout("Postfach", body, u, APP_VERSION))
 
 
 @staffing_bp.post("/staffing/swaps/request")

@@ -1127,7 +1127,27 @@ def index():
 
     _swap_btn = ""
     if _user_has_team_plan(u["id"]):
-        _swap_btn = '<a class="btn btn-lg" href="/staffing/swaps" style="flex:1;text-align:center;min-width:140px;">🔄 Dienst-Tausch</a>'
+        _pb_db = connect()
+        _pending_count = 0
+        try:
+            _pending_count += _pb_db.execute(
+                "SELECT COUNT(*) as c FROM shift_swaps WHERE status='pending' "
+                "AND (target_user_id=? OR target_user_id IS NULL)",
+                (u["id"],)
+            ).fetchone()["c"]
+            _pending_count += _pb_db.execute(
+                "SELECT COUNT(*) as c FROM staffing_overrides WHERE user_id=? AND status='pending' AND require_confirm=1",
+                (u["id"],)
+            ).fetchone()["c"]
+            _pending_count += _pb_db.execute(
+                "SELECT COUNT(*) as c FROM overtime_reduction_requests WHERE user_id=? AND status='pending'",
+                (u["id"],)
+            ).fetchone()["c"]
+        except Exception:
+            pass
+        _pb_db.close()
+        _badge = f' <span style="background:#dc2626;color:#fff;border-radius:10px;padding:1px 7px;font-size:11px;margin-left:4px;">{_pending_count}</span>' if _pending_count > 0 else ""
+        _swap_btn = f'<a class="btn btn-lg" href="/staffing/swaps" style="flex:1;text-align:center;min-width:140px;">📬 Postfach{_badge}</a>'
 
     _trips_btn = ""
     if _get_user_team_settings(u["id"])["business_trips_enabled"]:
