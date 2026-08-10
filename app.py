@@ -39,7 +39,7 @@ from blueprints.ai_assistant import ai_assistant_bp
 from blueprints.passkeys import passkeys_bp
 
 
-APP_VERSION = "v3.0.28"
+APP_VERSION = "v3.1.0.dev1"
 
 IS_DEV = os.environ.get("ZEITERFASSUNG_DEV_MODE") == "1"
 if IS_DEV:
@@ -1633,7 +1633,12 @@ def _workday_bit(weekday: int) -> int:
 
 
 
+_TABLE_COLS_CACHE: dict = {}
+
+
 def _table_cols(table: str) -> set[str]:
+    if table in _TABLE_COLS_CACHE:
+        return _TABLE_COLS_CACHE[table]
     db = connect()
     cols = set()
     try:
@@ -1641,6 +1646,7 @@ def _table_cols(table: str) -> set[str]:
             cols.add(r["name"])
     finally:
         db.close()
+    _TABLE_COLS_CACHE[table] = cols
     return cols
 
 
@@ -6652,6 +6658,43 @@ def _render_overtime_defaults_section() -> str:
 
 
 def _render_admin_overtime_section(u=None) -> str:
+    """Lightweight accordion shell — the expensive per-user balance computation
+    is deferred to _render_admin_overtime_section_content(), loaded lazily via
+    AJAX on first open (see /admin/overtime-section-content)."""
+    return f"""
+    <div class="acc" data-tab="reporting" id="acc-overtime">
+      <button class="acc-hdr" type="button" onclick="accToggle('acc-overtime-body')">
+        <span>{t('admin.acc_balance')}</span><span class="acc-arr">▼</span>
+      </button>
+      <div class="acc-body" id="acc-overtime-body">
+        <div class="acc-inner" id="overtime-section-lazy" data-loaded="0">
+          <p class="small" style="color:var(--mu);padding:12px 0;">
+            {t('common.loading')}
+          </p>
+        </div>
+      </div>
+    </div>
+    <script>
+    (function() {{
+      var wrapper = document.getElementById('overtime-section-lazy');
+      var body = document.getElementById('acc-overtime-body');
+      if (!wrapper || !body) return;
+      function tryLoad() {{
+        if (wrapper.dataset.loaded === '1') return;
+        if (!body.classList.contains('open')) return;
+        wrapper.dataset.loaded = '1';
+        fetch('/admin/overtime-section-content')
+          .then(function(r) {{ return r.text(); }})
+          .then(function(html) {{ wrapper.innerHTML = html; }});
+      }}
+      tryLoad();
+      new MutationObserver(tryLoad).observe(body, {{ attributes: true, attributeFilter: ['class'] }});
+    }})();
+    </script>
+    """
+
+
+def _render_admin_overtime_section_content(u=None) -> str:
     today_iso = datetime.date.today().isoformat()
 
     cfg = _get_app_config()
@@ -6827,13 +6870,6 @@ def _render_admin_overtime_section(u=None) -> str:
 
     _no_users_ot = f"<tr><td colspan='5' style='color:var(--mu);'>{t('admin.no_users')}</td></tr>"
     return f"""
-    <div class="acc" data-tab="reporting" id="acc-overtime">
-      <button class="acc-hdr" type="button" onclick="accToggle('acc-overtime-body')">
-        <span>{t('admin.acc_balance')}</span><span class="acc-arr">▼</span>
-      </button>
-      <div class="acc-body" id="acc-overtime-body">
-        <div class="acc-inner">
-
           <!-- Salden alle User -->
           <div style="font-size:13px;font-weight:700;margin-bottom:8px;">{t('admin.balance_current_title')}</div>
           <div class="table-scroll" style="margin-bottom:16px;">
@@ -6912,10 +6948,7 @@ def _render_admin_overtime_section(u=None) -> str:
             </div>
           </form>
           {_adj_table}
-
-        </div>
-      </div>
-    </div>"""
+    """
 
 
 def _run_overtime_notifications() -> tuple[int, int]:

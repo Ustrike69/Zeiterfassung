@@ -3056,6 +3056,15 @@ def admin_periods_unlock():
     return redirect(f"/admin?y={year}#acc-abschl")
 
 
+@admin_bp.get("/admin/overtime-section-content")
+@timemanager_required
+def admin_overtime_section_content():
+    from app import bootstrap, _render_admin_overtime_section_content
+    bootstrap()
+    u = current_user()
+    return _render_admin_overtime_section_content(u)
+
+
 @admin_bp.get("/admin")
 @admin_required
 def admin_home():
