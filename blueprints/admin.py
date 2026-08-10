@@ -2001,7 +2001,7 @@ def admin_overtime_reduction_form(user_id: int):
       <form method="post" action="/admin/users/{user_id}/overtime-reduction">
         <div style="margin-bottom:10px;">
           <label>Tag</label><br>
-          <input type="date" name="day" required>
+          <input type="date" name="day" value="{_html.escape(request.args.get('day', ''))}" required>
         </div>
         <div style="margin-bottom:14px;">
           <label>Notiz (optional)</label><br>

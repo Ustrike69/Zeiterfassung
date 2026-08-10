@@ -39,7 +39,7 @@ from blueprints.ai_assistant import ai_assistant_bp
 from blueprints.passkeys import passkeys_bp
 
 
-APP_VERSION = "v3.0.28.dev9"
+APP_VERSION = "v3.0.28.dev10"
 
 IS_DEV = os.environ.get("ZEITERFASSUNG_DEV_MODE") == "1"
 if IS_DEV:
@@ -8526,15 +8526,25 @@ def _render_staffing_day(iso_date, d, plan, plan_id, slot_data,
 
         _lead_uids = {tu["id"] for tu in team_users if tu["is_lead"]}
 
+        _can_request_ot = _can_assign_staffing_for_plan(u, plan_id)
+
         def _present_row(a):
             _uc_bg, _uc_tx = _staffing_user_color(_row_uid(a))
+            _row_uid_val = _row_uid(a)
             _swap_link = ""
-            if _row_uid(a) == u["id"]:
+            if _row_uid_val == u["id"]:
                 _swap_link = (
                     f'<button type="button" class="btn btn-sm" style="margin-left:6px;padding:1px 6px;font-size:10px;" '
                     f'onclick="var el=document.getElementById(\'swap-form-{sid}\');'
                     f'el.style.display=el.style.display===\'none\'?\'block\':\'none\';">'
                     f'🔄 Tausch anfragen</button>'
+                )
+            _ot_link = ""
+            if _can_request_ot and _row_uid_val != u["id"]:
+                _ot_link = (
+                    f'<a href="/admin/users/{_row_uid_val}/overtime-reduction?day={iso_date}" '
+                    f'class="btn btn-sm" style="margin-left:4px;padding:1px 6px;font-size:10px;" '
+                    f'title="Überstundenabbau für diesen Tag anfragen">⏱️</a>'
                 )
             return (
                 '<div style="padding:3px 0;display:flex;align-items:center;gap:6px;">'
@@ -8545,6 +8555,7 @@ def _render_staffing_day(iso_date, d, plan, plan_id, slot_data,
                 + (' <span style="font-size:10px;color:#a855f7;">⭐ Sonder</span>'
                    if _row_has(a, "iso_date") else "")
                 + _swap_link
+                + _ot_link
                 + '</div>'
             )
 
