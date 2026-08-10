@@ -1307,7 +1307,7 @@ def presence_redirect():
 @login_required
 def help_page():
     from app import layout, APP_VERSION
-    from auth import is_sysadmin, is_timemanager
+    from auth import is_sysadmin, is_timemanager, is_team_admin
     import html as _html
     u = current_user()
     lang = session.get('lang', 'de') if u else 'de'
@@ -1354,6 +1354,32 @@ def help_page():
             <b>User-Export/Import</b>: einzelne User mit Zeiteinträgen und Abwesenheiten übertragen.</p>
           </div>""" if _is_sysadm_help else ""
 
+        _team_admin_help = """
+          <div class="help-entry">
+            <b>⚙️ Team-Einstellungen</b>
+            <p>Unter <em>Admin → Planung → Teams</em> pro Team konfigurierbar: eigener Name für <b>„Flextag"</b>, Zeiterfassungsmodus (<em>täglich erfassen</em> oder <em>nur Abweichungen vom Einsatzplan</em>), Dienstreisen an/aus, Kontierung an/aus, Standard-Sprache neuer Mitglieder, Zeitschema auf feste Blöcke erzwingen, ob Mitarbeiter ihr eigenes Zeitschema selbst bearbeiten dürfen. team_admin nutzt dafür den separaten Team-Einstellungswizard (kein neues Team, nur Einstellungen des eigenen Teams).</p>
+          </div>
+          <div class="help-entry">
+            <b>🔐 Berechtigungen pro Mitarbeiter</b>
+            <p>Im Akkordion <em>„Berechtigungen"</em> bei der Benutzerbearbeitung wird festgelegt, ob ein Mitarbeiter selbst seinen <b>Urlaubsanspruch</b>, <b>Urlaubsübertrag</b>, <b>Zeitschema</b> oder den <b>Stundensaldo-Startwert</b> anpassen darf. Standard: nur team_admin oder höher darf das. Die Berechtigungs-Matrix (<em>Admin → Benutzerverwaltung → 🔐 Berechtigungs-Matrix</em>) zeigt auf einen Blick, wer was darf.</p>
+          </div>
+          <div class="help-entry">
+            <b>🕒 Sonderöffnungszeiten</b>
+            <p>Unter <em>Admin → Planung → Sonderöffnungszeiten</em> wird für einen bestimmten Tag ein abweichendes Zeitfenster festgelegt (z.B. Inventur, Betriebsausflug). Dabei wählt man gezielt aus, welche Slots betroffen sind (leere Auswahl = ganzer Tag). Entscheidend ist außerdem, was mit dem Soll passiert: <b>„Soll anpassen"</b> begrenzt die Tages-Sollzeit auf die Fensterlänge, <b>„Soll beibehalten"</b> lässt das Soll unverändert und die Differenz läuft übers Gleitzeitkonto. Nach dem Speichern kann pro Mitarbeiter noch manuell angepasst werden, wer trotz Sonderöffnungszeit anwesend bzw. ausgeschlossen ist. Im Plan (Tag/Woche/Monat) wird der betroffene Tag deutlich mit 🕒 markiert.</p>
+          </div>
+          <div class="help-entry">
+            <b>⏱️ Überstundenabbau anfragen</b>
+            <p>Direkt aus dem Besetzungsplan heraus (⏱️-Symbol neben einem anwesenden Mitarbeiter) oder über die Benutzerbearbeitung kann eine Überstundenabbau-Anfrage für einen bestimmten Tag geschickt werden. Nimmt der Mitarbeiter im <em>Postfach</em> an, wird automatisch ein <b>Flextag</b> für diesen Tag gebucht (zieht vom Stundensaldo statt vom Urlaubskontingent ab).</p>
+          </div>
+          <div class="help-entry">
+            <b>👑 Leiter festlegen</b>
+            <p>Im Team-Einstellungswizard wird über eine Checkbox-Übersicht festgelegt, wer Leiter (bzw. der teamspezifische Bezeichnung, z.B. „Arzt") ist. Team-Zuordnung selbst kann nur der Systemadmin ändern.</p>
+          </div>
+          <div class="help-entry">
+            <b>🔄 Zuweisung auch ohne Engpass</b>
+            <p>Im Besetzungsplan kann team_admin/Zeitmanager auch an Tagen mit voller Besetzung zusätzlich zuweisen oder vertreten lassen — nicht mehr nur bei Unterbesetzung.</p>
+          </div>""" if (is_team_admin(_u_for_help) or _is_sysadm_help) else ""
+
         admin_section = f"""
     <div class="acc help-acc">
       <button class="acc-hdr" type="button" onclick="haccToggle(this)">
@@ -1393,6 +1419,11 @@ def help_page():
             <b>Urlaubsübersicht &amp; Urlaubslimit</b>
             <p>Unter <em>Admin → Benutzerübersichten → Urlaubsübersicht</em> sind alle User mit Anspruch, Übertrag, Verbrauch und Resturlaub aufgelistet. Wenn Urlaubskontingent erschöpft ist, wird kein weiterer Urlaub eingetragen (Warn-Hinweis für Admin-Impersonation).</p>
           </div>
+          <div class="help-entry">
+            <b>🕐 Zeiterfassungs-Historie</b>
+            <p>Wer wann welchen Zeitblock erfasst oder geändert hat, ist nachvollziehbar (auch bei Bearbeitung durch einen Admin im Namen eines Users — „via Impersonate" wird vermerkt). Unter <em>Admin → Benutzerübersichten → Benutzer bearbeiten → 🕐 Historie</em>.</p>
+          </div>
+          {_team_admin_help}
         </div>
       </div>
     </div>"""
@@ -1990,6 +2021,41 @@ function filterHelp(q){{
           <li><code>/alsurlaub &lt;username&gt;</code> — Urlaub eines anderen Users</li>
           <li><code>/alsabw &lt;username&gt;</code> — Abwesenheiten eines anderen Users</li>
         </ul>
+      </div>
+    </div>
+  </div>
+</div>
+
+<!-- 15. Neue Funktionen -->
+<div class="acc help-acc">
+  <button class="acc-hdr" type="button" onclick="haccToggle(this)">
+    <span>🆕 Neue Funktionen</span><span class="acc-arr">▼</span>
+  </button>
+  <div class="acc-body">
+    <div class="acc-inner">
+      <div class="help-entry">
+        <b>📅 Meine Schichten</b>
+        <p>Persönlicher Stundenplan (Liste + Kalender) unter <em>Meine Schichten</em>. Zeigt reguläre Arbeitszeiten, Berufsschule-Tage und Sondereinsätze. In der Liste durchblätterbar (◀/▶/Heute).</p>
+      </div>
+      <div class="help-entry">
+        <b>📅 Teamkalender</b>
+        <p>Kalenderansicht aller Abwesenheiten des eigenen Teams unter <em>Teamkalender</em>, farblich pro Person markiert.</p>
+      </div>
+      <div class="help-entry">
+        <b>📬 Postfach (Dienst-Tausch, Sondereinsatz, Überstundenabbau)</b>
+        <p>Zentrale Sammelstelle unter <em>Postfach</em> für alle Anfragen die eine Reaktion erfordern: eigene Schicht zum Tausch anbieten (gezielt an eine Person oder offen fürs Team), Sondereinsatz-Bestätigungen, und Überstundenabbau-Anfragen vom Admin annehmen/ablehnen. Ein roter Zähler am <b>Postfach</b>-Button zeigt ausstehende Einträge.</p>
+      </div>
+      <div class="help-entry">
+        <b>🔑 Passkeys (Face ID / Fingerabdruck)</b>
+        <p>Unter <em>Einstellungen → Sicherheit</em> können Passkeys registriert werden, um sich künftig ohne Passwort per Face ID, Fingerabdruck oder Sicherheitsschlüssel anzumelden. Mehrere Geräte gleichzeitig möglich, einzeln entfernbar. Auf der Login-Seite über den Button <b>„Mit Passkey anmelden"</b>.</p>
+      </div>
+      <div class="help-entry">
+        <b>💬 KI-Assistent</b>
+        <p>Chat-Icon unten rechts auf jeder Seite. Kann Fragen zur App beantworten und die eigenen Einstellungen (Sprache, Kontierung, automatische Pausen) auf Zuruf ändern. Benötigt einen vom Admin hinterlegten Anthropic API-Key.</p>
+      </div>
+      <div class="help-entry">
+        <b>🏠 Home-Button</b>
+        <p>Auf jeder Seite oben neben <b>„Zurück"</b> führt der Home-Button direkt zur Übersicht.</p>
       </div>
     </div>
   </div>
