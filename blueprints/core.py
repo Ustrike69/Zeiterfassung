@@ -1149,6 +1149,19 @@ def index():
         _badge = f' <span style="background:#dc2626;color:#fff;border-radius:10px;padding:1px 7px;font-size:11px;margin-left:4px;">{_pending_count}</span>' if _pending_count > 0 else ""
         _swap_btn = f'<a class="btn btn-lg" href="/staffing/swaps" style="flex:1;text-align:center;min-width:140px;">📬 Postfach{_badge}</a>'
 
+    _has_schedule_db = connect()
+    _has_own_schedule = _has_schedule_db.execute(
+        "SELECT 1 FROM user_schedules WHERE user_id=? LIMIT 1", (u["id"],)
+    ).fetchone()
+    _has_schedule_db.close()
+
+    _my_schedule_btn = ""
+    if _has_own_schedule:
+        _my_schedule_btn = (
+            '<a class="btn btn-lg" href="/my-schedule" '
+            'style="flex:1;text-align:center;min-width:140px;">🗓️ Meine Schichten</a>'
+        )
+
     _trips_btn = ""
     if _get_user_team_settings(u["id"])["business_trips_enabled"]:
         _trips_btn = f'''
@@ -1195,10 +1208,7 @@ def index():
       {_staffing_dash_btn}
       {_swap_btn}
       {_team_cal_btn}
-      <a class="btn btn-lg" href="/my-schedule"
-         style="flex:1;text-align:center;min-width:140px;">
-        🗓️ {t("nav.my_schedule")}
-      </a>
+      {_my_schedule_btn}
     </div>
 
     <div class="idx-grid">

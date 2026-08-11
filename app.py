@@ -39,7 +39,7 @@ from blueprints.ai_assistant import ai_assistant_bp
 from blueprints.passkeys import passkeys_bp
 
 
-APP_VERSION = "v3.1.0"
+APP_VERSION = "v3.1.0.dev3"
 
 IS_DEV = os.environ.get("ZEITERFASSUNG_DEV_MODE") == "1"
 if IS_DEV:
@@ -8502,9 +8502,9 @@ def _render_staffing_day(iso_date, d, plan, plan_id, slot_data,
         _cs_lead_uids = {tu["id"] for tu in team_users if tu["is_lead"]}
         _cs_lead_present = sum(1 for a in _cs_present if _row_uid(a) in _cs_lead_uids)
         _cs_lead_ok = (_cs_lead_present >= _cs_min_l) if _cs_min_l else True
-        _cs_count = len(_cs_present)
+        _cs_count = sum(1 for a in _cs_present if _row_uid(a) not in _cs_lead_uids)
         _cs_status = ("ok" if (_cs_min_s is None or _cs_count >= _cs_min_s) and _cs_lead_ok
-                      else ("warn" if _cs_count > 0 else "empty"))
+                      else ("warn" if (_cs_count > 0 or _cs_lead_present > 0) else "empty"))
         _cs_badge_bg = _BC[_cs_status]
 
         _cs_present_leads = [a for a in _cs_present if _row_uid(a) in _cs_lead_uids]
@@ -8565,7 +8565,9 @@ def _render_staffing_day(iso_date, d, plan, plan_id, slot_data,
             f'🕒 Sonderöffnungszeit — heute gilt nur dieses Fenster</span>'
             f'<span style="background:{_cs_badge_bg};color:#fff;border-radius:4px;'
             f'padding:1px 8px;font-size:12px;font-weight:700;margin-left:auto;">'
-            f'{_cs_count}/{_cs_min_s if _cs_min_s is not None else "–"} {_SI[_cs_status]}</span></div>'
+            f'{_cs_count}/{_cs_min_s if _cs_min_s is not None else "–"}'
+            f'{" · 👑 " + str(_cs_lead_present) + "/" + str(_cs_min_l) if _cs_min_l else ""}'
+            f' {_SI[_cs_status]}</span></div>'
             f'<div style="font-size:20px;font-weight:700;margin-bottom:4px;">{_cs["time_from"]}–{_cs["time_to"]}</div>'
             f'{_cs_note_html}'
             f'<div class="staff-section">'

@@ -15,7 +15,15 @@ def _day_schedule_summary(user_id: int, iso_date: str) -> dict:
     from app import (_get_day_blocks, _get_vocational_school_entry,
                       _is_holiday, _is_school_holiday)
     result = {"blocks": [], "vocational": None, "holiday": False,
-              "absence": None, "overrides": []}
+              "absence": None, "overrides": [], "has_schedule": True}
+
+    _sched_check_db = connect()
+    _sched_row = _sched_check_db.execute(
+        "SELECT 1 FROM user_schedules WHERE user_id=? LIMIT 1", (user_id,)
+    ).fetchone()
+    _sched_check_db.close()
+    if not _sched_row:
+        result["has_schedule"] = False
 
     db = connect()
     try:
@@ -91,6 +99,8 @@ def _fmt_day_text(summary: dict) -> str:
         return base + _ov_txt
     if summary.get("overrides"):
         return _ov_txt.strip()
+    if not summary.get("has_schedule", True):
+        return "–"
     return t("myschedule.free")
 
 
@@ -101,6 +111,23 @@ def my_schedule_view():
     import datetime, html as _html
     bootstrap()
     u = current_user()
+
+    _sched_check2 = connect()
+    _has_any_schedule = _sched_check2.execute(
+        "SELECT 1 FROM user_schedules WHERE user_id=? LIMIT 1", (u["id"],)
+    ).fetchone()
+    _sched_check2.close()
+
+    if not _has_any_schedule:
+        body = f"""
+        {flash_html()}
+        <div class="card">
+          <h3 style="margin-top:0;">{t('nav.my_schedule')}</h3>
+          <p style="color:var(--mu);">Für dich ist noch kein Zeitschema hinterlegt.
+          Bitte wende dich an deinen Admin, damit dein Arbeitszeitplan angelegt wird.</p>
+        </div>
+        """
+        return render_template_string(layout(t("nav.my_schedule"), body, u, APP_VERSION))
 
     view = request.args.get("view", "list")
     today = datetime.date.today()
