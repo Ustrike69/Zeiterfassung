@@ -12,8 +12,12 @@ export_bp = Blueprint("export", __name__)
 @export_bp.post("/export/mail")
 @login_required
 def export_mail():
-    from app import (bootstrap, add_flash, _get_tracking_start, _build_time_blocks_export,
-                     _build_csv_bytes, _fmt_minutes, _send_mail)
+    from app import (bootstrap, add_flash, _get_tracking_start,
+                     _build_csv_bytes, _fmt_minutes, _fmt_minutes_signed, _send_mail,
+                     _get_start_balance_minutes, _fetch_flextag_ranges, _iter_days,
+                     _expected_minutes_for_day, _actual_minutes_for_day, _is_flextag,
+                     _scheduled_minutes_ignoring_absence)
+    from blueprints.my_schedule import _day_schedule_summary, _fmt_day_text
     import re
     import datetime
     bootstrap()
@@ -23,7 +27,7 @@ def export_mail():
     date_from = (request.form.get("date_from") or "").strip()
     date_to   = (request.form.get("date_to") or "").strip()
     recipient = (request.form.get("recipient_email") or "").strip()
-    export_type = (request.form.get("export_type") or "time_blocks").strip()
+    export_type = (request.form.get("export_type") or "balance").strip()
 
     # Admin can select another user
     target_uid = u["id"]
@@ -60,7 +64,48 @@ def export_mail():
         date_from = max(date_from, start)
 
     # Build CSV
-    if export_type == "absences":
+    total_min = 0
+    if export_type == "trips":
+        db = connect()
+        rows = db.execute(
+            """
+            SELECT start_date, end_date, destination, departure_time, departure_end_time,
+                   return_time, return_end_time, notes, created_at
+            FROM business_trips
+            WHERE user_id = ? AND start_date BETWEEN ? AND ?
+            ORDER BY start_date
+            """,
+            (target_uid, date_from, date_to),
+        ).fetchall()
+        db.close()
+        data = [
+            [r["start_date"], r["end_date"] or "", r["destination"],
+             r["departure_time"] or "", r["departure_end_time"] or "",
+             r["return_time"] or "", r["return_end_time"] or "",
+             r["notes"] or "", r["created_at"] or ""]
+            for r in rows
+        ]
+        headers = ["start_date", "end_date", "destination", "departure_time", "departure_end_time",
+                   "return_time", "return_end_time", "notes", "created_at"]
+        entry_count = len(data)
+        type_label = "Dienstreisen"
+        fname_pfx = "dienstreisen"
+    elif export_type == "my_schedule":
+        data = []
+        _wd_names = ["Montag", "Dienstag", "Mittwoch", "Donnerstag", "Freitag", "Samstag", "Sonntag"]
+        d = datetime.date.fromisoformat(date_from)
+        end = datetime.date.fromisoformat(date_to)
+        while d <= end:
+            iso = d.isoformat()
+            summary = _day_schedule_summary(target_uid, iso)
+            text = _fmt_day_text(summary)
+            data.append([iso, _wd_names[d.weekday()], text])
+            d += datetime.timedelta(days=1)
+        headers = ["Datum", "Wochentag", "Details"]
+        entry_count = len(data)
+        type_label = "Meine Schichten"
+        fname_pfx = "meine_schichten"
+    elif export_type == "absences":
         db = connect()
         rows = db.execute(
             "SELECT a.date_from, a.date_to, a.is_half_day, t.name AS type, a.comment "
@@ -71,15 +116,31 @@ def export_mail():
         db.close()
         data = [[r["date_from"], r["date_to"], r["is_half_day"], r["type"], r["comment"] or ""] for r in rows]
         headers = ["date_from", "date_to", "is_half_day", "type", "comment"]
-        total_min = 0
         entry_count = len(data)
         type_label = "Abwesenheiten"
         fname_pfx = "abwesenheiten"
     else:
-        headers, data, total_min = _build_time_blocks_export(target_uid, date_from, date_to)
+        today_iso = today.isoformat()
+        balance_to = min(date_to, today_iso)
+        start_minutes = _get_start_balance_minutes(target_uid)
+        flextag_ranges = _fetch_flextag_ranges(target_uid)
+        running = int(start_minutes)
+        data = []
+        for iso in _iter_days(date_from, balance_to):
+            expected = int(_expected_minutes_for_day(target_uid, iso) or 0)
+            actual   = int(_actual_minutes_for_day(target_uid, iso) or 0)
+            flextag_min = 0
+            if iso < today_iso and expected == 0 and _is_flextag(iso, flextag_ranges):
+                flextag_min = _scheduled_minutes_ignoring_absence(target_uid, iso)
+            delta = actual - expected - flextag_min
+            running += delta
+            if expected or actual:
+                data.append([iso, _fmt_minutes(expected), _fmt_minutes(actual),
+                             _fmt_minutes_signed(delta), _fmt_minutes_signed(running)])
+        headers = ["day", "soll", "ist", "delta", "saldo"]
         entry_count = len(data)
-        type_label = "Zeitblöcke"
-        fname_pfx = "zeitbloecke"
+        type_label = "Gleitzeitkonto"
+        fname_pfx = "gleitzeitkonto"
 
     if not data:
         add_flash(t("flash.error.no_data_range").format(from_date=date_from, to_date=date_to), "error")
@@ -126,7 +187,6 @@ def export_home():
     default_from_de = f"01.01.{year}"
     default_to_de   = f"31.12.{year}"
     user_email = u.get("email") or ""
-    admin_btn = f'<button class="btn" type="button" onclick="dlExport(\'/export/users.csv\',false)">{t("export.admin_users_btn")}</button>' if u.get("is_admin") else ""
 
     # Admin: build user select options for mail form
     admin_user_select = ""
@@ -186,12 +246,10 @@ def export_home():
       <h3 style="margin-top:0;">{t('export.download_title')}</h3>
       <p class="small">{t('export.csv_hint')}</p>
       <div style="display:flex;gap:10px;flex-wrap:wrap;">
-        <button class="btn" type="button" onclick="dlExport('/export/time_blocks.csv',true)">{t('export.time_blocks')}</button>
+        <button class="btn" type="button" onclick="dlExport('/export/balance.csv',true)">{t('export.balance')}</button>
         <button class="btn" type="button" onclick="dlExport('/export/absences.csv',true)">{t('export.absences')}</button>
         <button class="btn" type="button" onclick="dlExport('/export/trips.csv',true)">{t('export.trips')}</button>
-        <button class="btn" type="button" onclick="dlExport('/export/balance.csv',true)">{t('export.balance')}</button>
-        <button class="btn" type="button" onclick="dlExport('/export/calendar_days.csv',false)">{t('export.holidays_btn')}</button>
-        {admin_btn}
+        <button class="btn" type="button" onclick="dlExport('/export/my_schedule.csv',true)">Meine Schichten</button>
       </div>
     </div>
 
@@ -211,8 +269,10 @@ def export_home():
           <div>
             <label>{t('export.type_label')}</label><br>
             <select name="export_type">
-              <option value="time_blocks">{t('export.time_blocks')}</option>
+              <option value="balance">{t('export.balance')}</option>
               <option value="absences">{t('export.absences')}</option>
+              <option value="trips">{t('export.trips')}</option>
+              <option value="my_schedule">Meine Schichten</option>
             </select>
           </div>
         </div>
@@ -480,6 +540,34 @@ def export_trips_csv():
         ["start_date", "end_date", "destination", "departure_time", "departure_end_time",
          "return_time", "return_end_time", "notes", "created_at"],
         data,
+    )
+
+
+@export_bp.get("/export/my_schedule.csv")
+@login_required
+def export_my_schedule_csv():
+    from app import bootstrap, _export_date_range, _export_filename, _csv_response
+    from blueprints.my_schedule import _day_schedule_summary, _fmt_day_text
+    import datetime
+    bootstrap()
+    u = current_user()
+    date_from, date_to = _export_date_range(u["id"])
+
+    rows = []
+    d = datetime.date.fromisoformat(date_from)
+    end = datetime.date.fromisoformat(date_to)
+    _wd_names = ["Montag", "Dienstag", "Mittwoch", "Donnerstag", "Freitag", "Samstag", "Sonntag"]
+    while d <= end:
+        iso = d.isoformat()
+        summary = _day_schedule_summary(u["id"], iso)
+        text = _fmt_day_text(summary)
+        rows.append([iso, _wd_names[d.weekday()], text])
+        d += datetime.timedelta(days=1)
+
+    return _csv_response(
+        _export_filename("meine_schichten", date_from, date_to),
+        ["Datum", "Wochentag", "Details"],
+        rows,
     )
 
 

@@ -1149,14 +1149,18 @@ def index():
         _badge = f' <span style="background:#dc2626;color:#fff;border-radius:10px;padding:1px 7px;font-size:11px;margin-left:4px;">{_pending_count}</span>' if _pending_count > 0 else ""
         _swap_btn = f'<a class="btn btn-lg" href="/staffing/swaps" style="flex:1;text-align:center;min-width:140px;">📬 Postfach{_badge}</a>'
 
+    import datetime as _dt_dash
     _has_schedule_db = connect()
-    _has_own_schedule = _has_schedule_db.execute(
-        "SELECT 1 FROM user_schedules WHERE user_id=? LIMIT 1", (u["id"],)
+    _sched_row_dash = _has_schedule_db.execute(
+        "SELECT mode FROM user_schedules WHERE user_id=? AND valid_from <= ? "
+        "ORDER BY valid_from DESC LIMIT 1",
+        (u["id"], _dt_dash.date.today().isoformat())
     ).fetchone()
     _has_schedule_db.close()
+    _has_fixed_blocks_dash = _sched_row_dash and (_sched_row_dash["mode"] or "weekly") == "daily"
 
     _my_schedule_btn = ""
-    if _has_own_schedule:
+    if _has_fixed_blocks_dash:
         _my_schedule_btn = (
             '<a class="btn btn-lg" href="/my-schedule" '
             'style="flex:1;text-align:center;min-width:140px;">🗓️ Meine Schichten</a>'

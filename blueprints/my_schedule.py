@@ -19,10 +19,12 @@ def _day_schedule_summary(user_id: int, iso_date: str) -> dict:
 
     _sched_check_db = connect()
     _sched_row = _sched_check_db.execute(
-        "SELECT 1 FROM user_schedules WHERE user_id=? LIMIT 1", (user_id,)
+        "SELECT mode FROM user_schedules WHERE user_id=? AND valid_from <= ? "
+        "ORDER BY valid_from DESC LIMIT 1",
+        (user_id, iso_date)
     ).fetchone()
     _sched_check_db.close()
-    if not _sched_row:
+    if not _sched_row or (_sched_row["mode"] or "weekly") != "daily":
         result["has_schedule"] = False
 
     db = connect()
@@ -112,19 +114,23 @@ def my_schedule_view():
     bootstrap()
     u = current_user()
 
+    import datetime as _dt_check
     _sched_check2 = connect()
-    _has_any_schedule = _sched_check2.execute(
-        "SELECT 1 FROM user_schedules WHERE user_id=? LIMIT 1", (u["id"],)
+    _sched_row2 = _sched_check2.execute(
+        "SELECT mode FROM user_schedules WHERE user_id=? AND valid_from <= ? "
+        "ORDER BY valid_from DESC LIMIT 1",
+        (u["id"], _dt_check.date.today().isoformat())
     ).fetchone()
     _sched_check2.close()
+    _has_fixed_blocks = _sched_row2 and (_sched_row2["mode"] or "weekly") == "daily"
 
-    if not _has_any_schedule:
+    if not _has_fixed_blocks:
         body = f"""
         {flash_html()}
         <div class="card">
           <h3 style="margin-top:0;">{t('nav.my_schedule')}</h3>
-          <p style="color:var(--mu);">Für dich ist noch kein Zeitschema hinterlegt.
-          Bitte wende dich an deinen Admin, damit dein Arbeitszeitplan angelegt wird.</p>
+          <p style="color:var(--mu);">Dein Zeitschema arbeitet mit Wochenstunden statt
+          festen Tagesblöcken — eine Schichtübersicht ist hier daher nicht sinnvoll.</p>
         </div>
         """
         return render_template_string(layout(t("nav.my_schedule"), body, u, APP_VERSION))
