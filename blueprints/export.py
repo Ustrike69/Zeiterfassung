@@ -14,15 +14,13 @@ export_bp = Blueprint("export", __name__)
 def export_mail():
     from app import (bootstrap, add_flash, _get_tracking_start,
                      _build_csv_bytes, _fmt_minutes, _fmt_minutes_signed, _send_mail,
-                     _get_start_balance_minutes, _fetch_flextag_ranges, _iter_days,
-                     _expected_minutes_for_day, _actual_minutes_for_day, _is_flextag,
-                     _scheduled_minutes_ignoring_absence)
+                     _fmt_date_de)
     from blueprints.my_schedule import _day_schedule_summary, _fmt_day_text
+    from blueprints.balance import _get_balance_detail_rows
     import re
     import datetime
     bootstrap()
     u = current_user()
-    today = datetime.date.today()
 
     date_from = (request.form.get("date_from") or "").strip()
     date_to   = (request.form.get("date_to") or "").strip()
@@ -120,24 +118,17 @@ def export_mail():
         type_label = "Abwesenheiten"
         fname_pfx = "abwesenheiten"
     else:
-        today_iso = today.isoformat()
-        balance_to = min(date_to, today_iso)
-        start_minutes = _get_start_balance_minutes(target_uid)
-        flextag_ranges = _fetch_flextag_ranges(target_uid)
-        running = int(start_minutes)
-        data = []
-        for iso in _iter_days(date_from, balance_to):
-            expected = int(_expected_minutes_for_day(target_uid, iso) or 0)
-            actual   = int(_actual_minutes_for_day(target_uid, iso) or 0)
-            flextag_min = 0
-            if iso < today_iso and expected == 0 and _is_flextag(iso, flextag_ranges):
-                flextag_min = _scheduled_minutes_ignoring_absence(target_uid, iso)
-            delta = actual - expected - flextag_min
-            running += delta
-            if expected or actual:
-                data.append([iso, _fmt_minutes(expected), _fmt_minutes(actual),
-                             _fmt_minutes_signed(delta), _fmt_minutes_signed(running)])
-        headers = ["day", "soll", "ist", "delta", "saldo"]
+        rows = _get_balance_detail_rows(target_uid, date_from, date_to)
+        data = [
+            [r["weekday"], _fmt_date_de(r["day"]), r["status_text"],
+             r["time_in"], r["time_out"], r["break_minutes"],
+             _fmt_minutes(r["ist_minutes"]) if r["ist_minutes"] else "",
+             _fmt_minutes(r["soll_minutes"]) if r["soll_minutes"] else "",
+             _fmt_minutes_signed(r["delta_minutes"]),
+             _fmt_minutes_signed(r["saldo_minutes"])]
+            for r in rows
+        ]
+        headers = ["Tag", "Datum", "Status", "Beginn", "Ende", "Pause", "Ist", "Soll", "Delta", "Saldo"]
         entry_count = len(data)
         type_label = "Gleitzeitkonto"
         fname_pfx = "gleitzeitkonto"
@@ -574,35 +565,25 @@ def export_my_schedule_csv():
 @export_bp.get("/export/balance.csv")
 @login_required
 def export_balance_csv():
-    from app import (bootstrap, _export_date_range, _csv_response, _export_filename,
-                     _get_start_balance_minutes, _fetch_flextag_ranges, _iter_days,
-                     _expected_minutes_for_day, _actual_minutes_for_day, _is_flextag,
-                     _scheduled_minutes_ignoring_absence, _fmt_minutes, _fmt_minutes_signed)
-    import datetime
+    from app import bootstrap, _export_date_range, _csv_response, _export_filename, _fmt_minutes, _fmt_minutes_signed, _fmt_date_de
+    from blueprints.balance import _get_balance_detail_rows
     bootstrap()
     u = current_user()
     date_from, date_to = _export_date_range(u["id"])
-    today_iso = datetime.date.today().isoformat()
-    date_to = min(date_to, today_iso)
 
-    start_minutes = _get_start_balance_minutes(u["id"])
-    flextag_ranges = _fetch_flextag_ranges(u["id"])
-    running = int(start_minutes)
-    data = []
-    for iso in _iter_days(date_from, date_to):
-        expected = int(_expected_minutes_for_day(u["id"], iso) or 0)
-        actual   = int(_actual_minutes_for_day(u["id"], iso) or 0)
-        flextag_min = 0
-        if iso < today_iso and expected == 0 and _is_flextag(iso, flextag_ranges):
-            flextag_min = _scheduled_minutes_ignoring_absence(u["id"], iso)
-        delta = actual - expected - flextag_min
-        running += delta
-        if expected or actual:
-            data.append([iso, _fmt_minutes(expected), _fmt_minutes(actual),
-                         _fmt_minutes_signed(delta), _fmt_minutes_signed(running)])
+    rows = _get_balance_detail_rows(u["id"], date_from, date_to)
+    data = [
+        [r["weekday"], _fmt_date_de(r["day"]), r["status_text"],
+         r["time_in"], r["time_out"], r["break_minutes"],
+         _fmt_minutes(r["ist_minutes"]) if r["ist_minutes"] else "",
+         _fmt_minutes(r["soll_minutes"]) if r["soll_minutes"] else "",
+         _fmt_minutes_signed(r["delta_minutes"]),
+         _fmt_minutes_signed(r["saldo_minutes"])]
+        for r in rows
+    ]
     return _csv_response(
-        _export_filename("gleitzeitkonto", date_from, date_to),
-        ["day", "soll", "ist", "delta", "saldo"],
+        _export_filename("stundensaldo", date_from, date_to),
+        ["Tag", "Datum", "Status", "Beginn", "Ende", "Pause", "Ist", "Soll", "Delta", "Saldo"],
         data,
     )
 

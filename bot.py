@@ -1460,7 +1460,12 @@ def _get_abwesenheiten_liste(uid: int, year: int) -> str:
 
 
 def _build_liste(uid: int, year: int, month: "int | None") -> tuple:
-    """Erstellt Stundensaldo-Liste. Returns (content, filename, is_rtf)."""
+    """Erstellt Stundensaldo-Liste. Returns (content, filename, is_rtf).
+    Nutzt _get_balance_detail_rows() als einzige Berechnungsquelle — dieselben
+    Werte (Status/Beginn/Ende/Pause/Ist/Soll/Delta/Saldo) wie die Web-Detailansicht."""
+    from app import app as _flask_app
+    from blueprints.balance import _get_balance_detail_rows
+
     today = datetime.date.today()
     today_iso = today.isoformat()
 
@@ -1484,137 +1489,42 @@ def _build_liste(uid: int, year: int, month: "int | None") -> tuple:
     if start_iso > end_iso:
         return (f"Keine Daten f\xfcr {titel}.", "", False)
 
-    year_start = f"{year}-01-01"
-    if tracking_start:
-        year_start = max(year_start, tracking_start)
+    with _flask_app.app_context():
+        all_rows = _get_balance_detail_rows(uid, start_iso, end_iso)
+    if not all_rows:
+        return (f"Keine Daten f\xfcr {titel}.", "", False)
 
-    start_balance = _get_start_balance_minutes(uid)
-    running = int(start_balance)
-    flextag_ranges = _fetch_flextag_ranges(uid)
+    start_running = all_rows[0]["saldo_minutes"] - all_rows[0]["delta_minutes"]
+    end_running = all_rows[-1]["saldo_minutes"]
 
-    if year_start < start_iso:
-        for iso in _iter_days(year_start, (datetime.date.fromisoformat(start_iso) - datetime.timedelta(days=1)).isoformat()):
-            exp = int(_expected_minutes_for_day(uid, iso) or 0)
-            act = int(_actual_minutes_for_day(uid, iso) or 0)
-            ft = _scheduled_minutes_ignoring_absence(uid, iso) if (iso < today_iso and exp == 0 and _is_flextag(iso, flextag_ranges)) else 0
-            running += act - exp - ft
-
-    db = connect()
-    try:
-        abs_rows = db.execute(
-            """SELECT a.date_from, a.date_to, t.name as typ, a.comment
-               FROM absences a JOIN absence_types t ON t.id=a.type_id
-               WHERE a.user_id=? AND a.date_from<=? AND a.date_to>=?""",
-            (uid, end_iso, start_iso)
-        ).fetchall()
-        trip_rows = db.execute(
-            "SELECT start_date, end_date, destination FROM business_trips "
-            "WHERE user_id=? AND start_date<=? AND COALESCE(end_date,start_date)>=?",
-            (uid, end_iso, start_iso)
-        ).fetchall()
-        block_rows = db.execute(
-            "SELECT day, time_in, time_out, break_minutes FROM time_blocks "
-            "WHERE user_id=? AND day BETWEEN ? AND ? ORDER BY day, time_in",
-            (uid, start_iso, end_iso)
-        ).fetchall()
-    finally:
-        db.close()
-
-    abs_map: dict[str, str] = {}
-    for row in abs_rows:
-        for iso in _iter_days(str(row["date_from"])[:10], str(row["date_to"])[:10]):
-            typ = row["typ"]
-            cmt = row["comment"] or ""
-            abs_map[iso] = cmt if (typ == "Sonstige" and cmt) else typ
-
-    trip_map: dict[str, str] = {}
-    for row in trip_rows:
-        t_start = str(row["start_date"])[:10]
-        t_end = str(row["end_date"])[:10] if row["end_date"] else t_start
-        for iso in _iter_days(t_start, t_end):
-            trip_map[iso] = str(row["destination"] or "")
-
-    blocks_by_day: dict[str, list] = {}
-    for row in block_rows:
-        blocks_by_day.setdefault(str(row["day"])[:10], []).append(row)
-
-    start_running = running
-
-    # Collect rows: one entry per time block (multiple per day if needed)
+    # Leere Wochenend-/Feiertagstage ohne Eintrag ausblenden (wie bisher)
     day_rows = []
-    for iso in _iter_days(start_iso, end_iso):
-        exp = int(_expected_minutes_for_day(uid, iso) or 0)
-        act = int(_actual_minutes_for_day(uid, iso) or 0)
-        ft = _scheduled_minutes_ignoring_absence(uid, iso) if (iso < today_iso and exp == 0 and _is_flextag(iso, flextag_ranges)) else 0
-        delta = act - exp - ft
-        running += delta
+    for r in all_rows:
+        if not r["is_adjustment"]:
+            d = datetime.date.fromisoformat(r["day"])
+            is_weekend = d.weekday() >= 5
+            if (is_weekend or r["is_holiday"]) and r["ist_minutes"] == 0 and r["soll_minutes"] == 0:
+                continue
+        day_rows.append(r)
 
-        d = datetime.date.fromisoformat(iso)
-        wd = d.weekday()
-        is_hol = _is_holiday(iso, uid)
-        is_weekend = wd >= 5
-
-        if is_weekend and act == 0 and exp == 0:
-            continue
-        if is_hol and act == 0 and exp == 0:
-            continue
-
-        tag = _WEEKDAY_SHORT[wd]
-        datum = f"{d.day:02d}.{d.month:02d}."
-        bemerkung = abs_map.get(iso) or (f"✈ {trip_map[iso]}" if iso in trip_map else ("Feiertag" if is_hol else ""))
-        day_blocks = blocks_by_day.get(iso, [])
-
-        if act > 0 and day_blocks:
-            total_brk = sum(int(blk["break_minutes"] or 0) for blk in day_blocks)
-            first_in = str(day_blocks[0]["time_in"] or "")[:5]
-            last_out = str(day_blocks[-1]["time_out"] or "")[:5]
-            for i, blk in enumerate(day_blocks):
-                zeit = f"{str(blk['time_in'] or '')[:5]}-{str(blk['time_out'] or '')[:5]}"
-                if i == 0:
-                    day_rows.append({
-                        'tag': tag, 'datum': datum,
-                        'zeit': f"{first_in}-{last_out}",
-                        'pause': str(total_brk) if total_brk else '',
-                        'ist': _fmt_minutes(act),
-                        'exp': exp, 'act': act, 'delta': delta, 'running': running,
-                        'is_hol': is_hol, 'is_weekend': is_weekend, 'is_first': True,
-                    })
-                else:
-                    day_rows.append({
-                        'tag': '', 'datum': '', 'zeit': zeit,
-                        'pause': '', 'ist': '',
-                        'exp': 0, 'act': 0, 'delta': None, 'running': None,
-                        'is_hol': is_hol, 'is_weekend': is_weekend, 'is_first': False,
-                    })
-        elif act > 0:
-            day_rows.append({
-                'tag': tag, 'datum': datum, 'zeit': _fmt_minutes(act),
-                'pause': '', 'ist': _fmt_minutes(act),
-                'exp': exp, 'act': act, 'delta': delta, 'running': running,
-                'is_hol': is_hol, 'is_weekend': is_weekend, 'is_first': True,
-            })
-        else:
-            day_rows.append({
-                'tag': tag, 'datum': datum, 'zeit': bemerkung if bemerkung else "-",
-                'pause': '', 'ist': '',
-                'exp': exp, 'act': act, 'delta': delta, 'running': running,
-                'is_hol': is_hol, 'is_weekend': is_weekend, 'is_first': True,
-            })
-
-    end_running = running
+    def _zeit_text(r):
+        if r["is_adjustment"]:
+            return f"📋 {r['status_text']}"
+        if r["time_in"] and r["time_out"]:
+            return f"{r['time_in']}-{r['time_out']}"
+        return r["status_text"] or "-"
 
     # Build markdown
     md_lines = [f"📊 *Stundensaldo – {titel}*", f"Startsaldo: *{_fmt_minutes_signed(start_running)}*", ""]
-    for row in day_rows:
-        if not row['is_first']:
-            md_lines.append(f"`         ` {row['zeit']}")
-            continue
-        delta = row['delta']
-        exp = row['exp']
-        act = row['act']
-        delta_str = _fmt_minutes_signed(delta) if (exp > 0 or act > 0) else ""
-        saldo_str = _fmt_minutes_signed(row['running'])
-        line = f"`{row['tag']} {row['datum']}` {row['zeit']}"
+    for r in day_rows:
+        tag = "" if r["is_adjustment"] else r["weekday"]
+        d = datetime.date.fromisoformat(r["day"])
+        datum = f"{d.day:02d}.{d.month:02d}."
+        zeit = _zeit_text(r)
+        pause = f" ⏸{r['break_minutes']}" if r["break_minutes"] else ""
+        delta_str = _fmt_minutes_signed(r["delta_minutes"]) if (r["soll_minutes"] > 0 or r["ist_minutes"] > 0 or r["is_adjustment"]) else ""
+        saldo_str = _fmt_minutes_signed(r["saldo_minutes"])
+        line = f"`{tag} {datum}` {zeit}{pause}"
         if delta_str and delta_str != "+00:00":
             line += f" | {delta_str}"
         line += f" | *{saldo_str}*"
@@ -1631,53 +1541,32 @@ def _build_liste(uid: int, year: int, month: "int | None") -> tuple:
     rtf.append(r'{\fonttbl{\f0\fmodern\fcharset0 Courier New;}}')
     rtf.append(r'{\colortbl;\red0\green128\blue0;\red200\green0\blue0;\red160\green160\blue160;}')
     rtf.append(r'\f0\fs18')
-    rtf.append(r'\pard\tx2200\tx4200\tx5400\tx6800\tx7800\tx9000\tx10400')
+    rtf.append(r'\pard\tx1600\tx3400\tx4600\tx5800\tx7000\tx7800\tx8800\tx9800')
     rtf.append(_rtf_escape(f'Stundensaldo – {titel}') + r'\line')
     rtf.append('Startsaldo: ' + _rtf_signed(start_running) + r'\line')
     rtf.append(r'\line')
 
-    for row in day_rows:
-        zeit_r = _rtf_escape(row['zeit'])
-        pause_r = _rtf_escape(row.get('pause') or '')
-        ist_r = _rtf_escape(row.get('ist') or '')
-        if not row['is_first']:
-            # Subsequent block: only time column filled
-            if row['is_weekend'] or row['is_hol']:
-                rtf_line = r'\tab ' + '{\\cf3 ' + zeit_r + '}' + r'\tab \tab \tab \tab \tab \tab \line'
-            else:
-                rtf_line = r'\tab ' + zeit_r + r'\tab \tab \tab \tab \tab \tab \line'
-            rtf.append(rtf_line)
-            continue
+    for r in day_rows:
+        d = datetime.date.fromisoformat(r["day"])
+        is_weekend = d.weekday() >= 5
+        is_dim = (is_weekend or r["is_holiday"]) and not r["is_adjustment"]
 
-        delta = row['delta']
-        exp = row['exp']
-        act = row['act']
-        tag_r = _rtf_escape(row['tag'])
-        datum_r = row['datum']
-        soll_str = _fmt_minutes(exp) if exp > 0 else ''
-        delta_rtf = _rtf_signed(delta) if (exp > 0 or act > 0) else ''
-        saldo_rtf = _rtf_signed(row['running']) if row['running'] is not None else ''
+        tag_r = _rtf_escape("" if r["is_adjustment"] else r["weekday"])
+        datum_r = f"{d.day:02d}.{d.month:02d}."
+        status_r = _rtf_escape(r["status_text"] or "")
+        beg_r = _rtf_escape(r["time_in"] or "")
+        end_r = _rtf_escape(r["time_out"] or "")
+        pause_r = _rtf_escape(str(r["break_minutes"]) if r["break_minutes"] else "")
+        ist_r = _rtf_escape(_fmt_minutes(r["ist_minutes"]) if r["ist_minutes"] else "")
+        soll_r = _fmt_minutes(r["soll_minutes"]) if r["soll_minutes"] else ""
+        delta_rtf = _rtf_signed(r["delta_minutes"]) if (r["soll_minutes"] > 0 or r["ist_minutes"] > 0 or r["is_adjustment"]) else ""
+        saldo_rtf = _rtf_signed(r["saldo_minutes"])
 
-        if row['is_weekend'] or row['is_hol']:
-            rtf_line = (
-                '{\\cf3 ' + tag_r + ' ' + datum_r + '}' + r'\tab '
-                + '{\\cf3 ' + zeit_r + '}' + r'\tab '
-                + '{\\cf3 ' + pause_r + '}' + r'\tab '
-                + '{\\cf3 ' + ist_r + '}' + r'\tab '
-                + '{\\cf3 ' + soll_str + '}' + r'\tab '
-                + delta_rtf + r'\tab '
-                + saldo_rtf + r'\line'
-            )
-        else:
-            rtf_line = (
-                tag_r + ' ' + datum_r + r'\tab '
-                + zeit_r + r'\tab '
-                + pause_r + r'\tab '
-                + ist_r + r'\tab '
-                + soll_str + r'\tab '
-                + delta_rtf + r'\tab '
-                + saldo_rtf + r'\line'
-            )
+        dim_cells = [tag_r + ' ' + datum_r, status_r, beg_r, end_r, pause_r, ist_r, soll_r]
+        if is_dim:
+            dim_cells = ['{\\cf3 ' + c + '}' for c in dim_cells]
+        cells = dim_cells + [delta_rtf, saldo_rtf]
+        rtf_line = r'\tab '.join(cells) + r'\line'
         rtf.append(rtf_line)
 
     rtf.append(r'\line')

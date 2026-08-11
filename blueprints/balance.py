@@ -8,18 +8,246 @@ from translations import t
 
 balance_bp = Blueprint("balance", __name__)
 
+
+def _get_balance_detail_rows(user_id: int, date_from: str, date_to: str) -> list:
+    """Liefert dieselben Pro-Tag-Daten wie balance_view() (Status/Beginn/Ende/
+    Pause/Ist/Soll/Delta/Saldo), aber als Liste strukturierter Dicts statt HTML —
+    einzige Berechnungsquelle für Webansicht, CSV-Export und Bot-Bericht.
+
+    Jedes Element enthält mindestens:
+    {day, weekday, status_text, time_in, time_out, break_minutes,
+     ist_minutes, soll_minutes, delta_minutes, saldo_minutes,
+     is_off, is_missing, is_holiday}
+    sowie zusätzliche Felder für die reichhaltige Web-Darstellung
+    (badges, blocks, flextag_min, auto_kind, is_adjustment, adjustment_reason).
+    """
+    from app import (_actual_minutes_for_day, _expected_minutes_for_day, _iter_days,
+                     _get_start_balance_minutes, _fetch_flextag_ranges, _is_flextag,
+                     _scheduled_minutes_ignoring_absence, _get_tracking_start,
+                     _fmt_minutes, _get_user_holiday_region, _feature_enabled,
+                     _absence_type_display_name, _get_user_team_settings,
+                     _special_opening_actual_minutes, _staffing_override_actual_minutes,
+                     _get_day_blocks)
+    import datetime
+
+    today = datetime.date.today()
+    today_iso = today.isoformat()
+    end_iso = min(date_to, today_iso)
+
+    _team_settings = _get_user_team_settings(user_id)
+    _deviation_mode = _team_settings["time_tracking_mode"] == "deviation"
+
+    if date_from > end_iso:
+        return []
+
+    tracking_start = _get_tracking_start(user_id)
+    year_start = f"{date_from[:4]}-01-01"
+    if tracking_start:
+        year_start = max(year_start, tracking_start)
+    if year_start > date_from:
+        year_start = date_from
+
+    start_minutes = _get_start_balance_minutes(user_id)
+    flextag_ranges = _fetch_flextag_ranges(user_id)
+    running = int(start_minutes)
+
+    # ── Vorlauf: Saldo bis zum Vortag von date_from akkumulieren (ohne Zeilen) ──
+    if year_start < date_from:
+        _pre_end = (datetime.date.fromisoformat(date_from) - datetime.timedelta(days=1)).isoformat()
+        for iso in _iter_days(year_start, _pre_end):
+            expected = int(_expected_minutes_for_day(user_id, iso) or 0)
+            actual = int(_actual_minutes_for_day(user_id, iso) or 0)
+            flextag_min = 0
+            if iso < today_iso and expected == 0 and _is_flextag(iso, flextag_ranges):
+                flextag_min = _scheduled_minutes_ignoring_absence(user_id, iso)
+            running += actual - expected - flextag_min
+
+    # ── Manuelle Korrekturen: Vorlauf einrechnen, restliche im Bereich vormerken ──
+    _db_adj = connect()
+    try:
+        _adjustments = _db_adj.execute(
+            "SELECT adjustment_date, minutes, reason FROM balance_adjustments "
+            "WHERE user_id=? AND adjustment_date BETWEEN ? AND ? ORDER BY adjustment_date, id",
+            (user_id, year_start, end_iso)
+        ).fetchall()
+    except Exception:
+        _adjustments = []
+    finally:
+        _db_adj.close()
+
+    _adj_by_date: dict = {}
+    for _adj in _adjustments:
+        _adj_date = _adj["adjustment_date"]
+        if _adj_date < date_from:
+            running += int(_adj["minutes"])
+        elif _adj_date <= end_iso:
+            _adj_by_date.setdefault(_adj_date, []).append(_adj)
+
+    # ── Status-Badges (Abwesenheiten + Sonderschichten + Feiertage) ─────────
+    _day_status: dict = {}
+    _db2 = connect()
+    for _ab in _db2.execute(
+        """SELECT a.date_from, a.date_to, t.name AS type_name, t.color AS type_color
+           FROM absences a JOIN absence_types t ON t.id=a.type_id
+           WHERE a.user_id=? AND NOT (a.date_to < ? OR a.date_from > ?)""",
+        (user_id, date_from, end_iso),
+    ).fetchall():
+        _d0 = datetime.date.fromisoformat(_ab["date_from"])
+        _d1 = datetime.date.fromisoformat(_ab["date_to"])
+        _cur = _d0
+        while _cur <= _d1:
+            _iso = _cur.isoformat()
+            if date_from <= _iso <= end_iso:
+                _display_type_name = _absence_type_display_name(_ab["type_name"], user_id)
+                _day_status.setdefault(_iso, []).append((_display_type_name, _ab["type_color"] or "#6c757d"))
+            _cur += datetime.timedelta(days=1)
+
+    if _feature_enabled("staffing"):
+        _db2_so = connect()
+        try:
+            _overrides = _db2_so.execute("""
+                SELECT so.iso_date, ss.label as slot_label, ss.time_from, ss.time_to
+                FROM staffing_overrides so
+                JOIN staffing_slots ss ON ss.id = so.slot_id
+                WHERE so.user_id = ?
+                AND so.status IN ('assigned', 'confirmed')
+                AND so.iso_date BETWEEN ? AND ?
+            """, (user_id, date_from, end_iso)).fetchall()
+            for _ov in _overrides:
+                _iso = str(_ov["iso_date"])[:10]
+                _time_str = ""
+                if _ov["time_from"] and _ov["time_to"]:
+                    _time_str = f' {_ov["time_from"]}-{_ov["time_to"]}'
+                _label = f'⭐ {_ov["slot_label"]}{_time_str}'
+                _day_status.setdefault(_iso, []).append((_label, "#f59e0b"))
+        finally:
+            _db2_so.close()
+
+    _holiday_days: set = set()
+    _bal_region = _get_user_holiday_region(user_id)
+    for _hol in _db2.execute(
+        "SELECT day, holiday_name FROM calendar_days WHERE is_holiday=1 AND region=? AND day BETWEEN ? AND ?",
+        (_bal_region, date_from, end_iso),
+    ).fetchall():
+        _iso_hol = str(_hol["day"])[:10]
+        _holiday_days.add(_iso_hol)
+        _day_status.setdefault(_iso_hol, []).append((_hol["holiday_name"], "var(--danger)"))
+    _db2.close()
+
+    # ── Zeitblöcke (Beginn/Ende/Pause) pro Tag ───────────────────────────
+    _all_blocks_map: dict = {}
+    _db3 = connect()
+    for _blk in _db3.execute(
+        "SELECT day, time_in, time_out, break_minutes"
+        " FROM time_blocks WHERE user_id=? AND day BETWEEN ? AND ?"
+        " ORDER BY day, time_in",
+        (user_id, date_from, end_iso),
+    ).fetchall():
+        _day_key = str(_blk["day"])[:10]
+        _all_blocks_map.setdefault(_day_key, []).append({
+            "time_in": str(_blk["time_in"] or "")[:5],
+            "time_out": str(_blk["time_out"] or "")[:5],
+            "break_minutes": int(_blk["break_minutes"] or 0),
+        })
+    _db3.close()
+
+    _wd_names = ["Mo", "Di", "Mi", "Do", "Fr", "Sa", "So"]
+    _flextag_lbl = _absence_type_display_name("Flextag", user_id)
+
+    results = []
+    for iso in _iter_days(date_from, end_iso):
+        expected = int(_expected_minutes_for_day(user_id, iso) or 0)
+        actual = int(_actual_minutes_for_day(user_id, iso) or 0)
+        flextag_min = 0
+        if iso < today_iso and expected == 0 and _is_flextag(iso, flextag_ranges):
+            flextag_min = _scheduled_minutes_ignoring_absence(user_id, iso)
+        delta = actual - expected - flextag_min
+        running += delta
+
+        _d_obj = datetime.date.fromisoformat(iso)
+        _blocks_d = _all_blocks_map.get(iso, [])
+        _statuses = _day_status.get(iso, [])
+        _is_holiday_d = iso in _holiday_days
+        _is_off_d = (expected == 0 and actual == 0 and not _statuses) or _is_holiday_d
+        _is_missing_d = expected > 0 and actual == 0 and not _statuses and iso < today_iso
+
+        status_parts = [_label for _label, _color in _statuses[:2]]
+        if flextag_min:
+            status_parts.append(f"{_flextag_lbl} -{_fmt_minutes(flextag_min)}")
+
+        _auto_kind = None
+        _auto_time_in = ""
+        _auto_time_out = ""
+        if _deviation_mode and not _blocks_d and actual > 0:
+            _override_bv = _staffing_override_actual_minutes(user_id, iso)
+            if _override_bv is not None:
+                _auto_kind = "override"
+            else:
+                _special_bv = _special_opening_actual_minutes(user_id, iso)
+                _auto_kind = "special" if _special_bv is not None else "plain"
+            status_parts.append("auto")
+
+            _auto_blocks = _get_day_blocks(user_id, iso)
+            if _auto_blocks:
+                _auto_time_in = _auto_blocks[0]["time_from"][:5]
+                _auto_time_out = _auto_blocks[-1]["time_to"][:5]
+
+        _time_in = _auto_time_in or (_blocks_d[0]["time_in"] if _blocks_d else "")
+        _time_out = _auto_time_out or (_blocks_d[-1]["time_out"] if _blocks_d else "")
+        _break_minutes = sum(b.get("break_minutes", 0) or 0 for b in _blocks_d)
+
+        results.append({
+            "day": iso,
+            "weekday": _wd_names[_d_obj.weekday()],
+            "status_text": " · ".join(status_parts),
+            "time_in": _time_in,
+            "time_out": _time_out,
+            "break_minutes": _break_minutes,
+            "ist_minutes": actual,
+            "soll_minutes": expected,
+            "delta_minutes": delta,
+            "saldo_minutes": running,
+            "is_off": _is_off_d,
+            "is_missing": _is_missing_d,
+            "is_holiday": _is_holiday_d,
+            "badges": _statuses[:2],
+            "blocks": _blocks_d,
+            "flextag_min": flextag_min,
+            "auto_kind": _auto_kind,
+            "is_adjustment": False,
+            "adjustment_reason": "",
+        })
+
+        for _adj in _adj_by_date.get(iso, []):
+            _adj_min = int(_adj["minutes"])
+            running += _adj_min
+            results.append({
+                "day": iso,
+                "weekday": _wd_names[_d_obj.weekday()],
+                "status_text": f"Anpassung: {_adj['reason'] or ''}".strip(),
+                "time_in": "", "time_out": "", "break_minutes": 0,
+                "ist_minutes": 0, "soll_minutes": 0,
+                "delta_minutes": _adj_min,
+                "saldo_minutes": running,
+                "is_off": False, "is_missing": False, "is_holiday": False,
+                "badges": [], "blocks": [], "flextag_min": 0, "auto_kind": None,
+                "is_adjustment": True,
+                "adjustment_reason": _adj["reason"] or "",
+            })
+
+    return results
+
+
 @balance_bp.get("/balance")
 @login_required
 def balance_view():
-    from app import bootstrap, flash_html, layout, APP_VERSION, _actual_minutes_for_day, _expected_minutes_for_day, _iter_days, _get_start_balance_minutes, _fetch_flextag_ranges, _is_flextag, _scheduled_minutes_ignoring_absence, _get_tracking_start, _fmt_minutes_signed, _balance_color, _fmt_minutes, _fmt_date_de, _get_user_holiday_region, _feature_enabled, _render_absence_summary_card, _days_with_any_entry, _t_month, _get_user_team_settings
+    from app import bootstrap, flash_html, layout, APP_VERSION, _get_start_balance_minutes, _get_tracking_start, _fmt_minutes_signed, _balance_color, _fmt_minutes, _fmt_date_de, _render_absence_summary_card, _days_with_any_entry, _t_month
     import datetime, calendar, html as _html
     bootstrap()
     u = current_user()
     if u and u.get("admin_only"):
         return redirect("/admin")
     today = datetime.date.today()
-    _team_settings_bv = _get_user_team_settings(u["id"])
-    _deviation_mode_bv = _team_settings_bv["time_tracking_mode"] == "deviation"
 
     try:
         sel_year = int(request.args.get("y") or today.year)
@@ -60,52 +288,8 @@ def balance_view():
         year_start = max(year_start, u["tracking_start_date"])
     today_iso  = today.isoformat()
     start_minutes = _get_start_balance_minutes(u["id"])
-    flextag_ranges = _fetch_flextag_ranges(u["id"])
-    running = int(start_minutes)
-    all_rows: list[dict] = []
-    for iso in _iter_days(year_start, year_end):
-        expected = int(_expected_minutes_for_day(u["id"], iso) or 0)
-        actual   = int(_actual_minutes_for_day(u["id"], iso) or 0)
-        flextag_min = 0
-        if iso < today_iso and expected == 0 and _is_flextag(iso, flextag_ranges):
-            flextag_min = _scheduled_minutes_ignoring_absence(u["id"], iso)
-        delta    = actual - expected - flextag_min
-        running += delta
-        all_rows.append({"day": iso, "expected": expected, "actual": actual,
-                         "delta": delta, "running": running, "flextag_min": flextag_min})
 
-    # ── Manuelle Korrekturen einmischen ──────────────────────────────────
-    try:
-        _db_adj = connect()
-        _adjustments = _db_adj.execute(
-            "SELECT ba.*, u.display_name as creator_name "
-            "FROM balance_adjustments ba "
-            "LEFT JOIN users u ON u.id=ba.created_by "
-            "WHERE ba.user_id=? AND ba.adjustment_date BETWEEN ? AND ? "
-            "ORDER BY ba.adjustment_date",
-            (u["id"], year_start, year_end)
-        ).fetchall()
-        _db_adj.close()
-        for _adj in _adjustments:
-            _adj_iso = _adj["adjustment_date"]
-            _adj_min = int(_adj["minutes"])
-            _insert_at = len(all_rows)
-            for _i, _row in enumerate(all_rows):
-                if _row["day"] > _adj_iso:
-                    _insert_at = _i
-                    break
-            _prev_running = all_rows[_insert_at - 1]["running"] if _insert_at > 0 else int(start_minutes)
-            _new_running = _prev_running + _adj_min
-            _adj_row = {
-                "day": _adj_iso, "expected": 0, "actual": 0,
-                "delta": _adj_min, "running": _new_running, "flextag_min": 0,
-                "_type": "adjustment", "_reason": _adj["reason"],
-            }
-            all_rows.insert(_insert_at, _adj_row)
-            for _r in all_rows[_insert_at + 1:]:
-                _r["running"] += _adj_min
-    except Exception:
-        pass
+    all_rows = _get_balance_detail_rows(u["id"], year_start, year_end)
 
     # ── Anzeigebereich bestimmen ─────────────────────────────────────────
     if sel_month == 0:
@@ -118,7 +302,7 @@ def balance_view():
         display_start = datetime.date(sel_year, sel_month, 1).isoformat()
         display_end   = datetime.date(sel_year, sel_month, m_last_day).isoformat()
         prior = [r for r in all_rows if r["day"] < display_start]
-        period_start_balance = prior[-1]["running"] if prior else start_minutes
+        period_start_balance = prior[-1]["saldo_minutes"] if prior else start_minutes
         period_label = f"{_t_month(sel_month)} {sel_year}"
 
     display_rows_full = [r for r in all_rows if display_start <= r["day"] <= display_end]
@@ -129,7 +313,7 @@ def balance_view():
     else:
         display_rows = display_rows_full
 
-    period_end_balance = display_rows_full[-1]["running"] if display_rows_full else period_start_balance
+    period_end_balance = display_rows_full[-1]["saldo_minutes"] if display_rows_full else period_start_balance
 
     # ── Dropdowns ────────────────────────────────────────────────────────
     year_opts = "".join(
@@ -139,79 +323,6 @@ def balance_view():
     month_opts = f'<option value="0" {"selected" if sel_month == 0 else ""}>{t("month.whole_year")}</option>'
     for mi in range(1, 13):
         month_opts += f'<option value="{mi}" {"selected" if mi == sel_month else ""}>{_t_month(mi)}</option>'
-
-    # ── Status-Badges (Abwesenheiten + Feiertage) für den Anzeigebereich ────
-    _day_status: dict[str, list[tuple[str, str]]] = {}
-    _db2 = connect()
-    for _ab in _db2.execute(
-        """SELECT a.date_from, a.date_to, t.name AS type_name, t.color AS type_color
-           FROM absences a JOIN absence_types t ON t.id=a.type_id
-           WHERE a.user_id=? AND NOT (a.date_to < ? OR a.date_from > ?)""",
-        (u["id"], display_start, display_end),
-    ).fetchall():
-        _d0 = datetime.date.fromisoformat(_ab["date_from"])
-        _d1 = datetime.date.fromisoformat(_ab["date_to"])
-        _cur = _d0
-        while _cur <= _d1:
-            _iso = _cur.isoformat()
-            if display_start <= _iso <= display_end:
-                from app import _absence_type_display_name
-                _display_type_name = _absence_type_display_name(_ab["type_name"], u["id"])
-                _day_status.setdefault(_iso, []).append((_display_type_name, _ab["type_color"] or "#6c757d"))
-            _cur += datetime.timedelta(days=1)
-    # Sonderschichten (staffing_overrides) für diesen User
-    if _feature_enabled("staffing"):
-        _db2_so = connect()
-        try:
-            _overrides = _db2_so.execute("""
-                SELECT so.iso_date, ss.label as slot_label,
-                       ss.time_from, ss.time_to,
-                       sp.name as plan_name
-                FROM staffing_overrides so
-                JOIN staffing_slots ss ON ss.id = so.slot_id
-                JOIN staffing_plans sp ON sp.id = so.plan_id
-                WHERE so.user_id = ?
-                AND so.status IN ('assigned', 'confirmed')
-                AND so.iso_date BETWEEN ? AND ?
-            """, (u["id"], display_start, display_end)).fetchall()
-            for _ov in _overrides:
-                _iso = str(_ov["iso_date"])[:10]
-                _time_str = ""
-                if _ov["time_from"] and _ov["time_to"]:
-                    _time_str = f' {_ov["time_from"]}-{_ov["time_to"]}'
-                _label = f'⭐ {_ov["slot_label"]}{_time_str}'
-                _day_status.setdefault(_iso, []).append(
-                    (_label, "#f59e0b")
-                )
-        finally:
-            _db2_so.close()
-    _holiday_days: set = set()
-    _bal_region = _get_user_holiday_region(u["id"])
-    for _hol in _db2.execute(
-        "SELECT day, holiday_name FROM calendar_days WHERE is_holiday=1 AND region=? AND day BETWEEN ? AND ?",
-        (_bal_region, display_start, display_end),
-    ).fetchall():
-        _iso_hol = str(_hol["day"])[:10]
-        _holiday_days.add(_iso_hol)
-        _day_status.setdefault(_iso_hol, []).append((_hol["holiday_name"], "var(--danger)"))
-    _db2.close()
-
-    # ── Zeitblöcke (Beginn/Ende/Pause) für Mobile – alle Blöcke pro Tag ─
-    _all_blocks_map: dict = {}  # day -> [{t_in, t_out, brk}, ...]
-    _db3 = connect()
-    for _blk in _db3.execute(
-        "SELECT day, time_in, time_out, break_minutes"
-        " FROM time_blocks WHERE user_id=? AND day BETWEEN ? AND ?"
-        " ORDER BY day, time_in",
-        (u["id"], display_start, display_end),
-    ).fetchall():
-        _day_key = str(_blk["day"])[:10]
-        _all_blocks_map.setdefault(_day_key, []).append({
-            "t_in": str(_blk["time_in"] or "")[:5],
-            "t_out": str(_blk["time_out"] or "")[:5],
-            "brk": int(_blk["break_minutes"] or 0),
-        })
-    _db3.close()
 
     # ── Mobile Navigation ────────────────────────────────────────────────
     def _mob_nav_btn(url, lbl):
@@ -245,15 +356,14 @@ def balance_view():
     mob_trs = ""
 
     # ── Desktop Tabellenzeilen ───────────────────────────────────────────
-    _wd_names = ["Mo", "Di", "Mi", "Do", "Fr", "Sa", "So"]
     trs = ""
     for r in display_rows:
-        if r.get("_type") == "adjustment":
+        if r["is_adjustment"]:
             _adj_clr = "#a855f7"
-            _adj_min = r["delta"]
+            _adj_min = r["delta_minutes"]
             _adj_sign = "+" if _adj_min >= 0 else ""
             _adj_h = f"{_adj_sign}{_fmt_minutes_signed(_adj_min)}"
-            _run_clr = _balance_color(r["running"])
+            _run_clr = _balance_color(r["saldo_minutes"])
             _td = "style='padding:8px 6px;vertical-align:middle;'"
             _td_r = "style='padding:8px 6px;vertical-align:middle;text-align:right;'"
             trs += (
@@ -264,30 +374,30 @@ def balance_view():
                 f"{_fmt_date_de(r['day'])}</td>"
                 f"<td {_td} colspan='6' style='padding:8px 6px;font-size:12px;"
                 f"color:{_adj_clr};'>{t('balance.adjustment')}: "
-                f"{_html.escape(r.get('_reason',''))}</td>"
+                f"{_html.escape(r.get('adjustment_reason',''))}</td>"
                 f"<td {_td_r}><b style='color:{_adj_clr};'>{_adj_h}</b></td>"
-                f"<td {_td_r}><b style='color:{_run_clr};'>{_fmt_minutes_signed(r['running'])}</b></td>"
+                f"<td {_td_r}><b style='color:{_run_clr};'>{_fmt_minutes_signed(r['saldo_minutes'])}</b></td>"
                 f"</tr>"
             )
             continue
         _d_obj    = datetime.date.fromisoformat(r["day"])
-        _wd_lbl   = _wd_names[_d_obj.weekday()]
-        _blocks_d = _all_blocks_map.get(r["day"], [])
-        _statuses = _day_status.get(r["day"], [])
+        _wd_lbl   = r["weekday"]
+        _blocks_d = r["blocks"]
+        _statuses = r["badges"]
         _is_today_d   = r["day"] == today_iso
-        _is_holiday_d = r["day"] in _holiday_days
-        _is_off_d     = (r["expected"] == 0 and r["actual"] == 0 and not _statuses) or _is_holiday_d
-        _is_missing_d = r["expected"] > 0 and r["actual"] == 0 and not _statuses and r["day"] < today_iso
-        delta_clr   = _balance_color(r["delta"])
-        running_clr = _balance_color(r["running"])
-        _delta_str_d   = _fmt_minutes_signed(r["delta"]) if (r["delta"] != 0 or r["actual"] > 0) else ""
-        _running_str_d = _fmt_minutes_signed(r["running"])
+        _is_holiday_d = r["is_holiday"]
+        _is_off_d     = r["is_off"]
+        _is_missing_d = r["is_missing"]
+        delta_clr   = _balance_color(r["delta_minutes"])
+        running_clr = _balance_color(r["saldo_minutes"])
+        _delta_str_d   = _fmt_minutes_signed(r["delta_minutes"]) if (r["delta_minutes"] != 0 or r["ist_minutes"] > 0) else ""
+        _running_str_d = _fmt_minutes_signed(r["saldo_minutes"])
         _date_str_d    = _fmt_date_de(r["day"])
-        _soll_str_d    = _fmt_minutes(r["expected"]) if r["expected"] else ""
+        _soll_str_d    = _fmt_minutes(r["soll_minutes"]) if r["soll_minutes"] else ""
 
         # Build status badge HTML (absence + flextag)
         _status_html = ""
-        for _label, _color in _statuses[:2]:
+        for _label, _color in _statuses:
             if _color.startswith("#"):
                 _bg = _color + "22"
             elif _color == "var(--danger)":
@@ -299,7 +409,7 @@ def balance_view():
                 f"background:{_bg};color:{_color};white-space:nowrap;font-weight:600;'>"
                 f"{_label}</span> "
             )
-        if r.get("flextag_min"):
+        if r["flextag_min"]:
             from app import _absence_type_display_name
             _flextag_lbl = _absence_type_display_name("Flextag", u["id"])
             _status_html += (
@@ -307,34 +417,23 @@ def balance_view():
                 f"background:rgba(37,99,235,.1);color:var(--ac);white-space:nowrap;'>"
                 f"{_html.escape(_flextag_lbl)}&nbsp;−{_fmt_minutes(r['flextag_min'])}</span>"
             )
-        if _deviation_mode_bv and not _blocks_d and r["actual"] > 0:
-            from app import _special_opening_actual_minutes, _staffing_override_actual_minutes
-            _override_bv = _staffing_override_actual_minutes(u["id"], r["day"])
-            if _override_bv is not None:
-                _status_html += (
-                    '<span class="small" style="color:var(--ac);font-weight:600;" '
-                    'title="Automatisch aus Sondereinsatz/Tausch übernommen">⭐ auto</span>'
-                )
-            else:
-                _special_bv = _special_opening_actual_minutes(u["id"], r["day"])
-                if _special_bv is not None:
-                    _status_html += (
-                        '<span class="small" style="color:#d97706;font-weight:600;" '
-                        'title="Automatisch aus Sonderöffnungszeit übernommen">🕒 auto</span>'
-                    )
-                else:
-                    _status_html += (
-                        '<span class="small" style="color:var(--mu);">auto</span>'
-                    )
+        if r["auto_kind"] == "override":
+            _status_html += (
+                '<span class="small" style="color:var(--ac);font-weight:600;" '
+                'title="Automatisch aus Sondereinsatz/Tausch übernommen">⭐ auto</span>'
+            )
+        elif r["auto_kind"] == "special":
+            _status_html += (
+                '<span class="small" style="color:#d97706;font-weight:600;" '
+                'title="Automatisch aus Sonderöffnungszeit übernommen">🕒 auto</span>'
+            )
+        elif r["auto_kind"] == "plain":
+            _status_html += (
+                '<span class="small" style="color:var(--mu);">auto</span>'
+            )
 
-        _auto_time_in = ""
-        _auto_time_out = ""
-        if _deviation_mode_bv and not _blocks_d and r["actual"] > 0:
-            from app import _get_day_blocks
-            _auto_blocks = _get_day_blocks(u["id"], r["day"])
-            if _auto_blocks:
-                _auto_time_in = _auto_blocks[0]["time_from"][:5]
-                _auto_time_out = _auto_blocks[-1]["time_to"][:5]
+        _auto_time_in = r["time_in"] if r["auto_kind"] else ""
+        _auto_time_out = r["time_out"] if r["auto_kind"] else ""
 
         # Row base style
         if _is_missing_d:
@@ -365,7 +464,7 @@ def balance_view():
                 f"<td {_td} style='color:var(--mu);'>{_auto_time_in}</td>"
                 f"<td {_td} style='color:var(--mu);'>{_auto_time_out}</td>"
                 f"<td {_td_r}></td>"
-                f"<td {_td_r} style='color:var(--mu);'>{_fmt_minutes(r['actual']) if r['actual'] else ''}</td>"
+                f"<td {_td_r} style='color:var(--mu);'>{_fmt_minutes(r['ist_minutes']) if r['ist_minutes'] else ''}</td>"
                 f"<td {_td_r} style='padding:8px 6px;text-align:right;color:var(--mu);'>{_soll_str_d}</td>"
                 f"<td {_td_r}><b style='color:{delta_clr};'>{_delta_str_d}</b></td>"
                 f"<td {_td_r}><b style='color:{running_clr};'>{_running_str_d}</b></td>"
@@ -374,16 +473,16 @@ def balance_view():
             continue
 
         # Multi-block rows
-        _total_brk_d = sum(b["brk"] for b in _blocks_d)
-        _ist_str_d = _fmt_minutes(r["actual"]) if r["actual"] > 0 else ""
+        _total_brk_d = sum(b["break_minutes"] for b in _blocks_d)
+        _ist_str_d = _fmt_minutes(r["ist_minutes"]) if r["ist_minutes"] > 0 else ""
         for _bi, _blk_i in enumerate(_blocks_d):
             _is_first = _bi == 0
             _is_last  = _bi == len(_blocks_d) - 1
             _border = "border-bottom:1px solid var(--bd);" if _is_last else "border-bottom:1px solid rgba(128,128,128,.13);"
-            _t_in  = _blk_i["t_in"]
+            _t_in  = _blk_i["time_in"]
 
             if _is_first:
-                _disp_t_out   = _blocks_d[-1]["t_out"]
+                _disp_t_out   = _blocks_d[-1]["time_out"]
                 _disp_pause   = str(_total_brk_d) if _total_brk_d else ""
                 _disp_ist     = _ist_str_d
                 _wd_cell    = f"<td {_td} style='padding:8px 6px;color:var(--mu);white-space:nowrap;'>{_wd_lbl}</td>"
@@ -398,7 +497,7 @@ def balance_view():
                 _delta_cell = f"<td {_td_r}><b style='color:{delta_clr};'>{_delta_str_d}</b></td>"
                 _run_cell   = f"<td {_td_r}><b style='color:{running_clr};'>{_running_str_d}</b></td>"
             else:
-                _disp_t_out   = _blk_i["t_out"]
+                _disp_t_out   = _blk_i["time_out"]
                 _disp_pause   = ""
                 _wd_cell    = f"<td {_td}></td>"
                 _date_cell  = f"<td {_td}></td>"
@@ -423,17 +522,17 @@ def balance_view():
     # ── Mobile Tabellenzeilen (Schleife) ────────────────────────────────
     for r in display_rows:
         _d_obj_m      = datetime.date.fromisoformat(r["day"])
-        _wd_m         = _wd_names[_d_obj_m.weekday()]
-        _blocks_m     = _all_blocks_map.get(r["day"], [])
-        _stat_m       = _day_status.get(r["day"], [])
+        _wd_m         = r["weekday"]
+        _blocks_m     = r["blocks"]
+        _stat_m       = r["badges"]
         _is_today_m   = r["day"] == today_iso
-        _is_holiday_m = r["day"] in _holiday_days
-        _is_off_m     = (r["expected"] == 0 and r["actual"] == 0 and not _stat_m) or _is_holiday_m
-        _is_missing_m = r["expected"] > 0 and r["actual"] == 0 and not _stat_m and r["day"] < today_iso
-        _delta_clr_m  = _balance_color(r["delta"])
-        _delta_str_m  = _fmt_minutes_signed(r["delta"]) if (r["delta"] != 0 or r["actual"] > 0) else ""
+        _is_holiday_m = r["is_holiday"]
+        _is_off_m     = r["is_off"]
+        _is_missing_m = r["is_missing"]
+        _delta_clr_m  = _balance_color(r["delta_minutes"])
+        _delta_str_m  = _fmt_minutes_signed(r["delta_minutes"]) if (r["delta_minutes"] != 0 or r["ist_minutes"] > 0) else ""
         _date_str_m   = f"{_d_obj_m.day:02d}.{_d_obj_m.month:02d}."
-        _soll_str_m   = _fmt_minutes(r["expected"]) if r["expected"] else ""
+        _soll_str_m   = _fmt_minutes(r["soll_minutes"]) if r["soll_minutes"] else ""
 
         # Base style for all rows of this day
         if _is_missing_m:
@@ -490,15 +589,15 @@ def balance_view():
             continue
 
         # One or more blocks: one row per block
-        _total_brk_m = sum(b["brk"] for b in _blocks_m)
-        _ist_str_m = _fmt_minutes(r["actual"]) if r["actual"] > 0 else ""
+        _total_brk_m = sum(b["break_minutes"] for b in _blocks_m)
+        _ist_str_m = _fmt_minutes(r["ist_minutes"]) if r["ist_minutes"] > 0 else ""
         for _bi, _blk_i in enumerate(_blocks_m):
             _is_first = _bi == 0
             _is_last  = _bi == len(_blocks_m) - 1
             _border = "border-bottom:1px solid var(--bd);" if _is_last else "border-bottom:1px solid rgba(128,128,128,.13);"
-            _t_in  = _blk_i["t_in"]
+            _t_in  = _blk_i["time_in"]
             if _is_first:
-                _t_out_m    = _blocks_m[-1]["t_out"]
+                _t_out_m    = _blocks_m[-1]["time_out"]
                 _disp_brk_m = str(_total_brk_m) if _total_brk_m else ""
                 _disp_ist_m = _ist_str_m
                 _wd_cell    = f"<td style='padding:4px 4px;color:var(--mu);font-size:12px;'>{_wd_m}</td>"
@@ -509,7 +608,7 @@ def balance_view():
                     f"color:{_delta_clr_m};'>{_delta_str_m}</td>"
                 )
             else:
-                _t_out_m    = _blk_i["t_out"]
+                _t_out_m    = _blk_i["time_out"]
                 _disp_brk_m = ""
                 _disp_ist_m = ""
                 _wd_cell     = "<td style='padding:4px 4px;'></td>"
