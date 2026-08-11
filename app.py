@@ -39,7 +39,7 @@ from blueprints.ai_assistant import ai_assistant_bp
 from blueprints.passkeys import passkeys_bp
 
 
-APP_VERSION = "v3.1.0.dev3"
+APP_VERSION = "v3.1.0.dev4"
 
 IS_DEV = os.environ.get("ZEITERFASSUNG_DEV_MODE") == "1"
 if IS_DEV:
@@ -5251,6 +5251,26 @@ def _render_icloud_settings_section(
 
 
 
+
+
+def _export_date_range(user_id: int = 0):
+    """Return (date_from_iso, date_to_iso) clamped to user's tracking_start_date."""
+    today = datetime.date.today()
+    df = request.args.get("from") or f"{today.year}-01-01"
+    dt = request.args.get("to")   or f"{today.year}-12-31"
+    if not re.match(r'^\d{4}-\d{2}-\d{2}$', df):
+        df = f"{today.year}-01-01"
+    if not re.match(r'^\d{4}-\d{2}-\d{2}$', dt):
+        dt = f"{today.year}-12-31"
+    if user_id:
+        start = _get_tracking_start(user_id)
+        if start:
+            df = max(df, start)
+    return df, dt
+
+
+def _export_filename(prefix: str, date_from: str, date_to: str) -> str:
+    return f"{prefix}_{date_from}_{date_to}.csv"
 
 
 def _csv_response(filename: str, headers: list, data: list, delimiter: str = ";"):
