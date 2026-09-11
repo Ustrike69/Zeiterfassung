@@ -39,7 +39,7 @@ from blueprints.ai_assistant import ai_assistant_bp
 from blueprints.passkeys import passkeys_bp
 
 
-APP_VERSION = "v3.1.1"
+APP_VERSION = "v3.1.1.dev3"
 
 IS_DEV = os.environ.get("ZEITERFASSUNG_DEV_MODE") == "1"
 if IS_DEV:
@@ -2155,7 +2155,47 @@ def _scheduled_minutes_ignoring_absence_base(user_id: int, iso_day: str) -> int:
     if mode == "daily_hours":
         return int(sched.get(_weekday_col(d), 0) or 0)
     if mode == "daily":
-        return int(sched.get(_weekday_col(d), 0) or 0)
+        sched_id = sched.get("id")
+        if not sched_id:
+            return 0
+        db2 = connect()
+        try:
+            blocks = db2.execute(
+                "SELECT time_from, time_to FROM schedule_daily_blocks "
+                "WHERE schedule_id=? AND weekday=? ORDER BY sort_order",
+                (sched_id, wd)
+            ).fetchall()
+            if not blocks:
+                return 0
+            week_num = (d.day - 1) // 7 + 1
+            try:
+                exceptions = db2.execute(
+                    "SELECT nth_weeks, time_from, time_to FROM schedule_exceptions "
+                    "WHERE schedule_id=? AND weekday=?",
+                    (sched_id, wd)
+                ).fetchall()
+            except Exception:
+                exceptions = []
+            for exc in exceptions:
+                weeks = [int(w) for w in exc["nth_weeks"].split(",") if w.strip()]
+                if week_num in weeks:
+                    try:
+                        hf, mf = int(exc["time_from"][:2]), int(exc["time_from"][3:])
+                        ht, mt = int(exc["time_to"][:2]), int(exc["time_to"][3:])
+                        return max(0, (ht * 60 + mt) - (hf * 60 + mf))
+                    except Exception:
+                        pass
+            total = 0
+            for b in blocks:
+                try:
+                    hf, mf = map(int, b["time_from"].split(":"))
+                    ht, mt = map(int, b["time_to"].split(":"))
+                    total += max(0, (ht * 60 + mt) - (hf * 60 + mf))
+                except Exception:
+                    pass
+            return total
+        finally:
+            db2.close()
     weekly = int(sched.get("weekly_minutes", 0) or 0)
     week_days = _week_dates_from(iso_day)
     eligible = []
