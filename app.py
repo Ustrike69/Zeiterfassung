@@ -39,7 +39,7 @@ from blueprints.ai_assistant import ai_assistant_bp
 from blueprints.passkeys import passkeys_bp
 
 
-APP_VERSION = "v3.1.2"
+APP_VERSION = "v3.1.2.dev1"
 
 IS_DEV = os.environ.get("ZEITERFASSUNG_DEV_MODE") == "1"
 if IS_DEV:
@@ -2166,7 +2166,9 @@ def _scheduled_minutes_ignoring_absence_base(user_id: int, iso_day: str) -> int:
                 (sched_id, wd)
             ).fetchall()
             if not blocks:
-                return 0
+                # Fallback: altes Schema ohne minutengenaue Blöcke,
+                # aber mit noch vorhandener *_minutes-Spalte
+                return int(sched.get(_weekday_col(d), 0) or 0)
             week_num = (d.day - 1) // 7 + 1
             try:
                 exceptions = db2.execute(
