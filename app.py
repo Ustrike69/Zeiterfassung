@@ -39,7 +39,7 @@ from blueprints.ai_assistant import ai_assistant_bp
 from blueprints.passkeys import passkeys_bp
 
 
-APP_VERSION = "v3.1.3"
+APP_VERSION = "v3.1.3.dev1"
 
 IS_DEV = os.environ.get("ZEITERFASSUNG_DEV_MODE") == "1"
 if IS_DEV:
@@ -342,6 +342,53 @@ def _log_time_block_change(block_id, user_id, day, action, time_in, time_out, br
         db.close()
 
 
+def _resolve_schedule_exception(sched_id: int, wd: int, iso_date: str, db=None) -> dict | None:
+    """Prüft ob für schedule_id/weekday/Datum eine Ausnahme greift —
+    entweder normal per nth_weeks, oder (falls relative_to_prev_day=1)
+    indem geprüft wird ob der VORTAG eine andere Ausnahme-Regel dieses
+    Zeitschemas erfüllt. Gibt {"time_from":..., "time_to":...} zurück
+    oder None."""
+    _own_conn = db is None
+    if _own_conn:
+        db = connect()
+    try:
+        d = datetime.date.fromisoformat(iso_date)
+        week_num = (d.day - 1) // 7 + 1
+        try:
+            exceptions = db.execute(
+                "SELECT nth_weeks, time_from, time_to, relative_to_prev_day "
+                "FROM schedule_exceptions WHERE schedule_id=? AND weekday=?",
+                (sched_id, wd)
+            ).fetchall()
+        except Exception:
+            return None
+
+        for exc in exceptions:
+            if int(exc["relative_to_prev_day"] or 0) == 1:
+                # Tag nach Sondereinsatz: prüfe ob GESTERN eine Regel
+                # für den entsprechenden Wochentag erfüllt war
+                prev_day = d - datetime.timedelta(days=1)
+                prev_wd = prev_day.weekday()
+                prev_match = db.execute(
+                    "SELECT nth_weeks FROM schedule_exceptions "
+                    "WHERE schedule_id=? AND weekday=? AND relative_to_prev_day=0",
+                    (sched_id, prev_wd)
+                ).fetchall()
+                prev_week_num = (prev_day.day - 1) // 7 + 1
+                for pm in prev_match:
+                    pweeks = [int(w) for w in pm["nth_weeks"].split(",") if w.strip()]
+                    if prev_week_num in pweeks:
+                        return {"time_from": exc["time_from"], "time_to": exc["time_to"]}
+                continue
+            weeks = [int(w) for w in exc["nth_weeks"].split(",") if w.strip()]
+            if week_num in weeks:
+                return {"time_from": exc["time_from"], "time_to": exc["time_to"]}
+        return None
+    finally:
+        if _own_conn:
+            db.close()
+
+
 def _get_day_blocks(user_id: int, iso_date: str) -> list:
     """Liste der Zeitblöcke (time_from, time_to) für user_id an iso_date —
     berücksichtigt aktives Zeitschema + nth-week Sondertermine
@@ -359,22 +406,11 @@ def _get_day_blocks(user_id: int, iso_date: str) -> list:
         if not sched:
             return []
         sched_id = sched["id"]
-        week_num = (d.day - 1) // 7 + 1
 
         blocks = None
-        try:
-            exceptions = db.execute(
-                "SELECT nth_weeks, time_from, time_to FROM schedule_exceptions "
-                "WHERE schedule_id=? AND weekday=?",
-                (sched_id, wd)
-            ).fetchall()
-        except Exception:
-            exceptions = []
-        for exc in exceptions:
-            weeks = [int(w) for w in exc["nth_weeks"].split(",") if w.strip()]
-            if week_num in weeks:
-                blocks = [{"time_from": exc["time_from"], "time_to": exc["time_to"]}]
-                break
+        _exc_match = _resolve_schedule_exception(sched_id, wd, iso_date, db=db)
+        if _exc_match:
+            blocks = [{"time_from": _exc_match["time_from"], "time_to": _exc_match["time_to"]}]
 
         if blocks is None:
             rows = db.execute(
@@ -921,9 +957,15 @@ def _ensure_user_schedules_schema() -> None:
         weekday INTEGER NOT NULL,
         nth_weeks TEXT NOT NULL,
         time_from TEXT NOT NULL,
-        time_to TEXT NOT NULL
+        time_to TEXT NOT NULL,
+        relative_to_prev_day INTEGER NOT NULL DEFAULT 0
     )""")
     cur.execute("CREATE INDEX IF NOT EXISTS idx_schedule_exceptions_schedule ON schedule_exceptions(schedule_id)")
+
+    # v3.1.3.dev1 – "Tag nach Sondereinsatz"-Ausnahmen
+    _exc_cols = {r[1] for r in cur.execute("PRAGMA table_info(schedule_exceptions)").fetchall()}
+    if "relative_to_prev_day" not in _exc_cols:
+        cur.execute("ALTER TABLE schedule_exceptions ADD COLUMN relative_to_prev_day INTEGER NOT NULL DEFAULT 0")
 
     # v3.0.25.dev6 – Bearbeitungs-Historie für Zeitblöcke
     cur.execute("""CREATE TABLE IF NOT EXISTS time_block_history (
@@ -2069,30 +2111,21 @@ def _expected_minutes_for_day_base(user_id: int, iso_day: str, db=None) -> int:
             if _own_conn2:
                 _db2.close()
             if _blocks:
-                # Check nth-week exceptions first — they override normal blocks
-                week_num = (d.day - 1) // 7 + 1
+                # Check nth-week / relative exceptions first — they override normal blocks
                 _own_conn3 = db is None
                 _db3 = connect() if _own_conn3 else db
                 try:
-                    _exceptions = _db3.execute(
-                        "SELECT nth_weeks, time_from, time_to FROM schedule_exceptions "
-                        "WHERE schedule_id=? AND weekday=?",
-                        (sched_id, wd)
-                    ).fetchall()
-                except Exception:
-                    _exceptions = []
+                    _exc_match = _resolve_schedule_exception(sched_id, wd, iso_day, db=_db3)
                 finally:
                     if _own_conn3:
                         _db3.close()
-                for exc in _exceptions:
-                    weeks = [int(w) for w in exc["nth_weeks"].split(",") if w.strip()]
-                    if week_num in weeks:
-                        try:
-                            h_from = int(exc["time_from"][:2]) * 60 + int(exc["time_from"][3:])
-                            h_to   = int(exc["time_to"][:2]) * 60 + int(exc["time_to"][3:])
-                            return max(0, h_to - h_from)
-                        except Exception:
-                            pass
+                if _exc_match:
+                    try:
+                        h_from = int(_exc_match["time_from"][:2]) * 60 + int(_exc_match["time_from"][3:])
+                        h_to   = int(_exc_match["time_to"][:2]) * 60 + int(_exc_match["time_to"][3:])
+                        return max(0, h_to - h_from)
+                    except Exception:
+                        pass
                 total = 0
                 for b in _blocks:
                     try:
@@ -2169,24 +2202,14 @@ def _scheduled_minutes_ignoring_absence_base(user_id: int, iso_day: str) -> int:
                 # Fallback: altes Schema ohne minutengenaue Blöcke,
                 # aber mit noch vorhandener *_minutes-Spalte
                 return int(sched.get(_weekday_col(d), 0) or 0)
-            week_num = (d.day - 1) // 7 + 1
-            try:
-                exceptions = db2.execute(
-                    "SELECT nth_weeks, time_from, time_to FROM schedule_exceptions "
-                    "WHERE schedule_id=? AND weekday=?",
-                    (sched_id, wd)
-                ).fetchall()
-            except Exception:
-                exceptions = []
-            for exc in exceptions:
-                weeks = [int(w) for w in exc["nth_weeks"].split(",") if w.strip()]
-                if week_num in weeks:
-                    try:
-                        hf, mf = int(exc["time_from"][:2]), int(exc["time_from"][3:])
-                        ht, mt = int(exc["time_to"][:2]), int(exc["time_to"][3:])
-                        return max(0, (ht * 60 + mt) - (hf * 60 + mf))
-                    except Exception:
-                        pass
+            _exc_match = _resolve_schedule_exception(sched_id, wd, iso_day, db=db2)
+            if _exc_match:
+                try:
+                    hf, mf = int(_exc_match["time_from"][:2]), int(_exc_match["time_from"][3:])
+                    ht, mt = int(_exc_match["time_to"][:2]), int(_exc_match["time_to"][3:])
+                    return max(0, (ht * 60 + mt) - (hf * 60 + mf))
+                except Exception:
+                    pass
             total = 0
             for b in blocks:
                 try:
@@ -2705,14 +2728,17 @@ def _sched_save_exceptions_from_form(sched_id: int, form) -> None:
         exc_froms = form.getlist(f"exc_{wd}_from[]")
         exc_tos   = form.getlist(f"exc_{wd}_to[]")
         exc_weeks = form.getlist(f"exc_{wd}_weeks[]")
+        _relative_flags = form.getlist(f"exc_{wd}_relative[]")
+        relative_to_prev_day = 1 if (_relative_flags and _relative_flags[0] == "1") else 0
         for tf, tt in zip(exc_froms, exc_tos):
             tf = (tf or "").strip()
             tt = (tt or "").strip()
-            if tf and tt and exc_weeks:
+            if tf and tt and (exc_weeks or relative_to_prev_day):
                 db.execute(
                     "INSERT INTO schedule_exceptions "
-                    "(schedule_id, weekday, nth_weeks, time_from, time_to) VALUES (?,?,?,?,?)",
-                    (sched_id, wd, ",".join(exc_weeks), tf, tt)
+                    "(schedule_id, weekday, nth_weeks, time_from, time_to, relative_to_prev_day) "
+                    "VALUES (?,?,?,?,?,?)",
+                    (sched_id, wd, ",".join(exc_weeks), tf, tt, relative_to_prev_day)
                 )
     db.commit()
     db.close()
@@ -2737,8 +2763,8 @@ def _sched_daily_blocks_html(sched_id, mode: str,
             exc_rows = []
             try:
                 exc_rows = _db.execute(
-                    "SELECT weekday, nth_weeks, time_from, time_to FROM schedule_exceptions "
-                    "WHERE schedule_id=? ORDER BY weekday, id",
+                    "SELECT weekday, nth_weeks, time_from, time_to, relative_to_prev_day "
+                    "FROM schedule_exceptions WHERE schedule_id=? ORDER BY weekday, id",
                     (sched_id,)
                 ).fetchall()
             except Exception:
@@ -2749,7 +2775,7 @@ def _sched_daily_blocks_html(sched_id, mode: str,
                 has_blocks = True
             for r in exc_rows:
                 existing_exc.setdefault(r["weekday"], []).append(
-                    (r["nth_weeks"], r["time_from"], r["time_to"])
+                    (r["nth_weeks"], r["time_from"], r["time_to"], int(r["relative_to_prev_day"] or 0))
                 )
         except Exception:
             pass
@@ -2778,20 +2804,26 @@ def _sched_daily_blocks_html(sched_id, mode: str,
                 f'</div>'
             )
         exc_html = ""
-        for nth_weeks, etf, ett in existing_exc.get(wd, []):
+        for nth_weeks, etf, ett, rel_prev in existing_exc.get(wd, []):
             weeks_set = nth_weeks.split(",")
             week_checks = "".join(
                 f'<label><input type="checkbox" name="exc_{wd}_weeks[]" value="{wn}"'
                 f'{" checked" if wn in weeks_set else ""}> {wn}.</label> '
                 for wn in ["1", "2", "3", "4", "5"]
             )
+            _rel_checked = " checked" if rel_prev else ""
+            _weeks_display = "none" if rel_prev else "inline"
             exc_html += (
                 f'<div style="display:flex;gap:6px;align-items:center;margin-top:4px;flex-wrap:wrap;">'
                 f'<span style="font-size:12px;color:var(--mu);">{_exc_label}:</span> '
-                f'{week_checks}'
+                f'<span class="exc-weeks" style="display:{_weeks_display};">{week_checks}</span>'
                 f'<input type="text" class="time-mask" name="exc_{wd}_from[]" value="{etf}" style="font-size:13px;{_inp}">'
                 f'<span>–</span>'
                 f'<input type="text" class="time-mask" name="exc_{wd}_to[]" value="{ett}" style="font-size:13px;{_inp}">'
+                f'<label style="font-size:11px;display:flex;align-items:center;gap:4px;margin-left:6px;">'
+                f'<input type="checkbox" name="exc_{wd}_relative[]" value="1"{_rel_checked} '
+                f'onchange="this.closest(\'div\').querySelector(\'.exc-weeks\').style.display=this.checked?\'none\':\'inline\';">'
+                f' Tag nach Sondereinsatz (statt feste Wochen-Nr.)</label>'
                 f'<button type="button" onclick="this.parentElement.remove()" '
                 f'style="color:#dc2626;background:none;border:none;cursor:pointer;">×</button>'
                 f'</div>'
@@ -2933,14 +2965,20 @@ def _sched_daily_blocks_html(sched_id, mode: str,
           var div=document.createElement('div');
           div.style.cssText='display:flex;gap:6px;align-items:center;margin-top:4px;flex-wrap:wrap;';
           div.innerHTML='<span style="font-size:12px;color:var(--mu);">{_exc_label}:</span> '
+            +'<span class="exc-weeks" style="display:inline;">'
             +'<label><input type="checkbox" name="exc_'+wd+'_weeks[]" value="1"> 1.</label> '
             +'<label><input type="checkbox" name="exc_'+wd+'_weeks[]" value="2"> 2.</label> '
             +'<label><input type="checkbox" name="exc_'+wd+'_weeks[]" value="3"> 3.</label> '
             +'<label><input type="checkbox" name="exc_'+wd+'_weeks[]" value="4"> 4.</label> '
-            +'<label><input type="checkbox" name="exc_'+wd+'_weeks[]" value="5"> 5.</label> '
+            +'<label><input type="checkbox" name="exc_'+wd+'_weeks[]" value="5"> 5.</label>'
+            +'</span> '
             +'<input type="text" class="time-mask" name="exc_'+wd+'_from[]" style="font-size:13px;background:var(--surface);color:var(--fg);border:1px solid var(--br);border-radius:4px;padding:4px 6px;"> '
             +'<span>–</span> '
             +'<input type="text" class="time-mask" name="exc_'+wd+'_to[]" style="font-size:13px;background:var(--surface);color:var(--fg);border:1px solid var(--br);border-radius:4px;padding:4px 6px;"> '
+            +'<label style="font-size:11px;display:flex;align-items:center;gap:4px;margin-left:6px;">'
+            +'<input type="checkbox" name="exc_'+wd+'_relative[]" value="1" '
+            +'onchange="this.closest(\'div\').querySelector(\'.exc-weeks\').style.display=this.checked?\'none\':\'inline\';">'
+            +' Tag nach Sondereinsatz (statt feste Wochen-Nr.)</label>'
             +'<button type="button" onclick="this.parentElement.remove()" '
             +'style="color:#dc2626;background:none;border:none;cursor:pointer;">×</button>';
           container.appendChild(div);
