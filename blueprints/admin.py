@@ -383,57 +383,6 @@ def _service_started_at(name: str) -> str:
         return "–"
 
 
-def _run_update() -> "tuple[bool, list[str]]":
-    import subprocess
-    project = os.path.dirname(os.path.abspath(__file__))
-    out = []
-
-    # Remote URL setzen
-    subprocess.run(
-        ["git", "-C", project, "remote", "set-url", "origin", _GIT_REMOTE_URL],
-        capture_output=True, timeout=5,
-    )
-
-    # Lokale Änderungen stashen (verhindert Pull-Fehler)
-    r_stash = subprocess.run(
-        ["git", "-C", project, "stash", "--include-untracked"],
-        capture_output=True, text=True, timeout=10,
-    )
-    stashed = "No local changes" not in r_stash.stdout
-    if stashed:
-        out.append(f"git stash: {r_stash.stdout.strip()}")
-
-    # Pull
-    r1 = subprocess.run(
-        ["git", "-C", project, "pull", "origin", "main"],
-        capture_output=True, text=True, timeout=60,
-    )
-    out.append("git pull:")
-    out.append(r1.stdout.strip() or r1.stderr.strip() or "(keine Ausgabe)")
-
-    if r1.returncode != 0:
-        # Stash wiederherstellen wenn Pull fehlschlug
-        if stashed:
-            subprocess.run(
-                ["git", "-C", project, "stash", "pop"],
-                capture_output=True, timeout=10,
-            )
-        return False, out
-
-    # Pip install
-    r2 = subprocess.run(
-        [f"{project}/.venv/bin/pip", "install", "-r",
-         f"{project}/requirements.txt", "-q"],
-        capture_output=True, text=True, timeout=120,
-    )
-    out.append("pip install:")
-    msg = r2.stdout.strip()
-    if r2.stderr.strip():
-        msg += ("\n" if msg else "") + r2.stderr.strip()
-    out.append(msg or "(keine neuen Pakete)")
-    return r2.returncode == 0, out
-
-
 def _send_mail(to: str, subject: str, body_text: str, attachment_name: str, attachment_bytes: bytes) -> None:
     import smtplib
     from email.mime.multipart import MIMEMultipart
@@ -4490,86 +4439,6 @@ def _live_app_version() -> str:
     return APP_VERSION
 
 
-def _render_update_section() -> str:
-    import sys as _sys, platform as _plat
-    import html as _h
-    last_commit = _h.escape(_git_last_commit_info())
-    started_web = _h.escape(_service_started_at("zeiterfassung"))
-    started_bot = _h.escape(_service_started_at("zeiterfassung-bot"))
-    py_ver = _h.escape(_sys.version.split()[0])
-    os_info = _h.escape(_plat.platform())
-    live_version = _h.escape(_live_app_version())
-
-    _check_btn_lbl = t('admin.update_check_btn')
-    _checking_lbl = t('admin.update_checking')
-    _up_to_date_lbl = t('admin.update_up_to_date')
-    _avail_lbl = t('admin.update_available_js')
-    _update_confirm = t('admin.update_confirm')
-    return f"""
-    <div class="acc" data-tab="system" id="acc-update">
-      <button class="acc-hdr" type="button" onclick="accToggle('acc-update-body')">
-        <span>{t('admin.acc_update')}</span><span class="acc-arr">▼</span>
-      </button>
-      <div class="acc-body" id="acc-update-body">
-        <div class="acc-inner">
-
-          <div style="font-size:13px;font-weight:700;margin-bottom:8px;">{t('admin.update_current_state')}</div>
-          <table style="width:auto;margin-bottom:12px;">
-            <tr><td style="color:var(--mu);font-size:12px;padding-right:14px;">{t('admin.update_version')}</td><td style="font-size:13px;">{live_version}</td></tr>
-            <tr><td style="color:var(--mu);font-size:12px;">{t('admin.update_last_commit')}</td><td style="font-size:12px;font-family:monospace;">{last_commit}</td></tr>
-          </table>
-
-          <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-bottom:14px;">
-            <button class="btn btn-sm" type="button" onclick="checkUpdates(this)">{_check_btn_lbl}</button>
-            <span id="update-check-result" style="font-size:13px;"></span>
-          </div>
-
-          <hr style="margin:12px 0;">
-
-          <div style="font-size:13px;font-weight:700;margin-bottom:8px;">{t('admin.update_section')}</div>
-          <p class="small" style="color:var(--mu);">{t('admin.update_hint')}</p>
-          <form method="post" action="/admin/update/run"
-                onsubmit="return confirm('{_update_confirm}');">
-            <button class="btn primary btn-sm" type="submit">{t('admin.update_run_btn')}</button>
-          </form>
-
-          <hr style="margin:12px 0;">
-
-          <div style="font-size:13px;font-weight:700;margin-bottom:8px;">{t('admin.update_sys_info')}</div>
-          <table style="width:auto;">
-            <tr><td style="color:var(--mu);font-size:12px;padding-right:14px;">{t('admin.update_python')}</td><td style="font-size:12px;">{py_ver}</td></tr>
-            <tr><td style="color:var(--mu);font-size:12px;">{t('admin.update_os')}</td><td style="font-size:12px;">{os_info}</td></tr>
-            <tr><td style="color:var(--mu);font-size:12px;">{t('admin.update_web_since')}</td><td style="font-size:12px;">{started_web}</td></tr>
-            <tr><td style="color:var(--mu);font-size:12px;">{t('admin.update_bot_since')}</td><td style="font-size:12px;">{started_bot}</td></tr>
-          </table>
-
-        </div>
-      </div>
-    </div>
-    <script>
-    var _UPD_CHECK_LBL = {repr(_check_btn_lbl)};
-    var _UPD_CHECKING_LBL = {repr(_checking_lbl)};
-    var _UPD_OK_LBL = {repr(_up_to_date_lbl)};
-    var _UPD_AVAIL_LBL = {repr(_avail_lbl)};
-    function checkUpdates(btn) {{
-      btn.disabled = true;
-      btn.textContent = _UPD_CHECKING_LBL;
-      var el = document.getElementById('update-check-result');
-      el.textContent = '';
-      fetch('/admin/update/check')
-        .then(function(r){{return r.json();}})
-        .then(function(d){{
-          btn.disabled = false;
-          btn.textContent = _UPD_CHECK_LBL;
-          if(d.error) {{el.textContent = '⚠ ' + d.error; el.style.color='var(--danger)';}}
-          else if(d.count === 0) {{el.textContent = _UPD_OK_LBL; el.style.color='var(--ok)';}}
-          else {{el.innerHTML = '<b style="color:var(--danger);">' + d.count + ' ' + _UPD_AVAIL_LBL + '</b>: ' + d.commits.slice(0,3).map(function(c){{return '<code>'+c+'</code>';}}).join(', ');}}
-        }})
-        .catch(function(){{btn.disabled=false;btn.textContent=_UPD_CHECK_LBL;el.textContent='⚠ Fehler';el.style.color='var(--danger)';}});
-    }}
-    </script>"""
-
-
 @admin_bp.post("/admin/bot-config/save")
 @sysadmin_required
 def admin_bot_config_save():
@@ -4674,19 +4543,48 @@ def admin_update_run():
         time.sleep(1.5)
         _restart_lines = []
         _all_ok = True
-        for _svc in ("zeiterfassung", "zeiterfassung-bot"):
-            r = subprocess.run(
-                ["systemctl", "restart", _svc],
-                capture_output=True, text=True, timeout=30,
+
+        # zeiterfassung-bot läuft als eigenständiger Prozess — der Neustart
+        # tötet NICHT den hier laufenden Thread, der Exit-Code ist also
+        # zuverlässig und kann synchron geprüft werden.
+        r = subprocess.run(
+            ["systemctl", "restart", "zeiterfassung-bot"],
+            capture_output=True, text=True, timeout=30,
+        )
+        if r.returncode == 0:
+            logger.info("admin_update_run: systemctl restart zeiterfassung-bot erfolgreich")
+            _restart_lines.append("zeiterfassung-bot: OK")
+        else:
+            _all_ok = False
+            _err = r.stderr.strip() or r.stdout.strip() or f"exit code {r.returncode}"
+            logger.error("admin_update_run: systemctl restart zeiterfassung-bot FEHLGESCHLAGEN: %s", _err)
+            _restart_lines.append(f"zeiterfassung-bot: FEHLER - {_err}")
+
+        # zeiterfassung ist DIESER Prozess (bzw. dessen Gunicorn-Worker) —
+        # "systemctl restart zeiterfassung" killt uns per SIGTERM, bevor
+        # subprocess.run() synchron den echten Exit-Code zurückgeben kann
+        # (Self-Kill-Race-Condition, s. Commit-Message). Der Neustart wird
+        # daher per `systemd-run` als eigenständige, vom aktuellen Prozess
+        # komplett unabhängige Transient-Unit angestoßen — unser Tod hat
+        # darauf keinen Einfluss mehr. Der tatsächliche Erfolg wird NICHT
+        # mehr synchron hier geprüft, sondern beim nächsten Seitenaufruf in
+        # _render_update_section() anhand des Service-Start-Zeitpunkts
+        # (_service_started_at) im Vergleich zu last_update_triggered_at
+        # verifiziert.
+        try:
+            subprocess.Popen(
+                ["systemd-run", "--no-block", "--collect",
+                 "--unit=zeiterfassung-selfupdate-restart",
+                 "systemctl", "restart", "zeiterfassung"],
+                start_new_session=True,
             )
-            if r.returncode == 0:
-                logger.info("admin_update_run: systemctl restart %s erfolgreich", _svc)
-                _restart_lines.append(f"{_svc}: OK")
-            else:
-                _all_ok = False
-                _err = r.stderr.strip() or r.stdout.strip() or f"exit code {r.returncode}"
-                logger.error("admin_update_run: systemctl restart %s FEHLGESCHLAGEN: %s", _svc, _err)
-                _restart_lines.append(f"{_svc}: FEHLER - {_err}")
+            logger.info("admin_update_run: Neustart von zeiterfassung via systemd-run angestossen")
+            _restart_lines.append("zeiterfassung: Neustart angestossen (Erfolg wird beim naechsten Laden anhand des Service-Starts geprueft)")
+        except Exception as _e:
+            _all_ok = False
+            logger.exception("admin_update_run: Konnte Neustart von zeiterfassung nicht anstossen")
+            _restart_lines.append(f"zeiterfassung: FEHLER beim Anstossen - {_e}")
+
         try:
             _set_app_config("last_update_restart_ok", "1" if _all_ok else "0")
             _set_app_config("last_update_restart_info", "\n".join(_restart_lines))
@@ -4695,6 +4593,8 @@ def admin_update_run():
             logger.exception("admin_update_run: Konnte Neustart-Status nicht speichern")
 
     if success:
+        import time as _time
+        _set_app_config("last_update_triggered_at", _time.strftime("%Y-%m-%d %H:%M:%S"))
         threading.Thread(target=_restart, daemon=True).start()
 
     return redirect("/admin#acc-update")

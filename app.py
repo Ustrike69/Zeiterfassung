@@ -39,7 +39,7 @@ from blueprints.ai_assistant import ai_assistant_bp
 from blueprints.passkeys import passkeys_bp
 
 
-APP_VERSION = "v3.1.4"
+APP_VERSION = "v3.1.4.dev1"
 
 IS_DEV = os.environ.get("ZEITERFASSUNG_DEV_MODE") == "1"
 if IS_DEV:
@@ -5524,6 +5524,21 @@ def _service_started_at(name: str) -> str:
         return "–"
 
 
+def _parse_systemctl_timestamp(ts: str):
+    """Parst eine systemctl-Zeitangabe wie 'Mon 2026-10-02 09:15:33 CEST'
+    in ein naives datetime (lokale Serverzeit, wie time.strftime ohne tz).
+    Gibt None zurück wenn ts leer/ungültig ist."""
+    ts = (ts or "").strip()
+    if not ts or ts in ("-", "–"):
+        return None
+    parts = ts.split()
+    candidate = f"{parts[1]} {parts[2]}" if len(parts) >= 3 else ts
+    try:
+        return datetime.datetime.strptime(candidate, "%Y-%m-%d %H:%M:%S")
+    except Exception:
+        return None
+
+
 def _run_update() -> "tuple[bool, list[str]]":
     import subprocess
     project = os.path.dirname(os.path.abspath(__file__))
@@ -5920,7 +5935,8 @@ def _render_update_section() -> str:
     import sys as _sys, platform as _plat
     import html as _h
     last_commit = _h.escape(_git_last_commit_info())
-    started_web = _h.escape(_service_started_at("zeiterfassung"))
+    _raw_started_web = _service_started_at("zeiterfassung")
+    started_web = _h.escape(_raw_started_web)
     started_bot = _h.escape(_service_started_at("zeiterfassung-bot"))
     py_ver = _h.escape(_sys.version.split()[0])
     os_info = _h.escape(_plat.platform())
@@ -5934,12 +5950,37 @@ def _render_update_section() -> str:
 
     _cfg = _get_app_config()
     _restart_at = _cfg.get("last_update_restart_at")
+    _triggered_at = _cfg.get("last_update_triggered_at")
     _restart_status_html = ""
     if _restart_at:
-        _restart_ok = _cfg.get("last_update_restart_ok") == "1"
         _restart_info = _h.escape(_cfg.get("last_update_restart_info") or "")
-        _color = "var(--ok)" if _restart_ok else "var(--danger)"
-        _icon = "✓" if _restart_ok else "⚠"
+        # Der Web-Service-Neustart kann sich nicht zuverlässig per Exit-Code
+        # selbst bestätigen (er killt den eigenen Prozess während des Checks –
+        # "Self-Kill-Race-Condition"). Stattdessen: war der tatsächliche
+        # Service-Start (laut systemd) NACH dem Update-Trigger-Zeitpunkt,
+        # war der Neustart erfolgreich — unabhängig vom unzuverlässigen
+        # Subprocess-Exit-Code.
+        _triggered_dt = None
+        if _triggered_at:
+            try:
+                _triggered_dt = datetime.datetime.strptime(_triggered_at, "%Y-%m-%d %H:%M:%S")
+            except Exception:
+                _triggered_dt = None
+        _web_started_dt = _parse_systemctl_timestamp(_raw_started_web)
+        _pending = False
+        if _triggered_dt and _web_started_dt and _web_started_dt > _triggered_dt:
+            _restart_ok = True
+        elif _triggered_dt and (datetime.datetime.now() - _triggered_dt).total_seconds() < 30:
+            _restart_ok = False
+            _pending = True
+        elif _triggered_dt:
+            _restart_ok = False
+        else:
+            # Kein Trigger-Zeitpunkt bekannt (z.B. Altbestand vor diesem Fix) —
+            # Fallback auf den alten, weniger zuverlässigen Flag.
+            _restart_ok = _cfg.get("last_update_restart_ok") == "1"
+        _color = "var(--mu)" if _pending else ("var(--ok)" if _restart_ok else "var(--danger)")
+        _icon = "⏳" if _pending else ("✓" if _restart_ok else "⚠")
         _restart_status_html = f"""
           <div style="margin-bottom:12px;padding:8px 10px;border-radius:6px;
                       background:color-mix(in srgb,{_color} 10%,transparent);
