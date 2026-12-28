@@ -2,7 +2,7 @@
 Blueprint: Kalender und Perioden.
 """
 from flask import Blueprint, request, redirect, url_for, render_template_string, abort
-from db import connect
+from db import connect, paid_free_days
 from auth import login_required, admin_required, current_user
 from translations import t
 
@@ -36,6 +36,10 @@ def calendar_year_list():
         (_cal_region, y_start, y_end),
     ).fetchall()
     hol_map = {str(r["day"])[:10]: r for r in hol_rows}
+    for _d, _n in paid_free_days(uid, y_start, y_end).items():
+        if not (_d in hol_map and hol_map[_d]["is_holiday"]):
+            hol_map[_d] = {"day": _d, "is_holiday": 1, "holiday_name": _n,
+                           "is_weekend": int(datetime.date.fromisoformat(_d).weekday() >= 5)}
 
     totals: dict = {}
     for b in db.execute(
@@ -251,6 +255,10 @@ def calendar_view():
             (_cal2_region, first_iso, last_iso),
         ).fetchall()
     }
+    for _d, _n in paid_free_days(u["id"], first_iso, last_iso).items():
+        if not (_d in hol_map and hol_map[_d]["is_holiday"]):
+            hol_map[_d] = {"day": _d, "is_holiday": 1, "holiday_name": _n,
+                           "is_weekend": int(datetime.date.fromisoformat(_d).weekday() >= 5)}
 
     abs_rows = db.execute(
         """SELECT a.date_from, a.date_to, a.is_half_day, a.comment, t.name AS type_name, t.color AS type_color

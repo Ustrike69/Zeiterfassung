@@ -7,7 +7,7 @@ import re
 import html as _html
 import os
 import json as _json
-from db import init_db, seed_defaults, db_path, connect
+from db import init_db, seed_defaults, db_path, connect, paid_free_days
 from calendar_seed import seed_all_regions_if_needed, REGION_GROUPS, ALL_REGIONS
 from auth import (has_users, create_user, authenticate, current_user, login_required,
                   admin_required, sysadmin_required, timemanager_required, hr_required,
@@ -39,7 +39,7 @@ from blueprints.ai_assistant import ai_assistant_bp
 from blueprints.passkeys import passkeys_bp
 
 
-APP_VERSION = "v3.1.5"
+APP_VERSION = "v3.1.6"
 
 IS_DEV = os.environ.get("ZEITERFASSUNG_DEV_MODE") == "1"
 if IS_DEV:
@@ -1406,6 +1406,8 @@ def _delete_vacation_carryover_override(user_id: int, year: int) -> None:
 
 def _is_user_workday_by_schedule(user_id: int, iso_day: str) -> bool:
     """Workday according to schedule + weekend/holiday blocking, but without absence logic."""
+    if paid_free_days(user_id, iso_day, iso_day):
+        return False
     sched = _normalize_schedule(_get_user_schedule_for_day(user_id, iso_day))
     if int(sched.get("block_weekends_holidays", 1)) == 1 and _blocked_by_calendar(iso_day, user_id):
         return False
@@ -2064,6 +2066,8 @@ def _expected_minutes_for_day_base(user_id: int, iso_day: str, db=None) -> int:
     ov = _get_expected_override_minutes(user_id, iso_day, db=db)
     if ov is not None:
         return max(0, int(ov))
+    if paid_free_days(user_id, iso_day, iso_day):
+        return 0
     sched = _normalize_schedule(_get_user_schedule_for_day(user_id, iso_day, db=db))
 
     if int(sched.get("block_weekends_holidays", 1)) == 1 and _blocked_by_calendar(iso_day, user_id, db=db):
@@ -2176,6 +2180,8 @@ def _scheduled_minutes_ignoring_absence_base(user_id: int, iso_day: str) -> int:
     ov = _get_expected_override_minutes(user_id, iso_day)
     if ov is not None:
         return max(0, int(ov))
+    if paid_free_days(user_id, iso_day, iso_day):
+        return 0
     sched = _normalize_schedule(_get_user_schedule_for_day(user_id, iso_day))
     if int(sched.get("block_weekends_holidays", 1)) == 1 and _blocked_by_calendar(iso_day, user_id):
         return 0
@@ -3117,6 +3123,8 @@ def _get_user_holiday_region(user_id=None, db=None) -> str:
 
 
 def _is_holiday(iso_day: str, user_id=None, db=None) -> bool:
+    if paid_free_days(user_id, iso_day, iso_day):
+        return True
     try:
         region = _get_user_holiday_region(user_id, db=db)
         _own_conn = db is None
@@ -3432,6 +3440,7 @@ def _get_missing_entry_days(user_id: int, year: int) -> set:
         }
     finally:
         db.close()
+    hol_days.update(paid_free_days(user_id, year_start, yesterday))
     missing = set()
     for iso in _iter_days(year_start, yesterday):
         if iso in days_with or iso in hol_days:
@@ -5712,6 +5721,10 @@ def _build_rich_day_export(user_id: int, date_from: str, date_to: str):
         "SELECT day, holiday_name FROM calendar_days WHERE is_holiday=1 AND region=? AND day BETWEEN ? AND ?",
         (_export_region, date_from, date_to),
     ).fetchall()
+    holidays_raw = list(holidays_raw) + [
+        {"day": d, "holiday_name": n}
+        for d, n in paid_free_days(user_id, date_from, date_to).items()
+    ]
     trips_raw = db.execute(
         "SELECT start_date, end_date, destination FROM business_trips "
         "WHERE user_id=? AND start_date <= ? AND (end_date >= ? OR end_date IS NULL)",

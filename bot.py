@@ -62,7 +62,7 @@ _MONTH_DE = ["Januar","Februar","März","April","Mai","Juni",
 
 # ── DB helpers ────────────────────────────────────────────────────────────────
 sys.path.insert(0, os.path.dirname(__file__))
-from db import connect, init_db  # noqa: E402
+from db import connect, init_db, paid_free_days  # noqa: E402
 from bot_translations import t_bot, _get_user_lang  # noqa: E402
 
 
@@ -343,6 +343,8 @@ def _get_user_holiday_region(user_id=None) -> str:
 
 
 def _is_holiday(iso_day: str, user_id=None) -> bool:
+    if paid_free_days(user_id, iso_day, iso_day):
+        return True
     region = _get_user_holiday_region(user_id)
     db = connect()
     try:
@@ -661,6 +663,7 @@ def _get_missing_entry_days(user_id: int, year: int) -> list[str]:
         ).fetchall()
     finally:
         db.close()
+    hol.update(paid_free_days(user_id, year_start, yesterday))
     absent = set()
     for row in abs_rows:
         for iso in _iter_days(str(row["date_from"])[:10], str(row["date_to"])[:10]):

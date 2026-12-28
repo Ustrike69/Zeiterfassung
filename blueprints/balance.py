@@ -2,7 +2,7 @@
 Blueprint: Stundensaldo und Salden.
 """
 from flask import Blueprint, request, redirect, url_for, render_template_string, Response
-from db import connect
+from db import connect, paid_free_days
 from auth import login_required, admin_required, current_user
 from translations import t
 
@@ -133,6 +133,10 @@ def _get_balance_detail_rows(user_id: int, date_from: str, date_to: str) -> list
         _holiday_days.add(_iso_hol)
         _day_status.setdefault(_iso_hol, []).append((_hol["holiday_name"], "var(--danger)"))
     _db2.close()
+    for _iso_free, _name_free in paid_free_days(user_id, date_from, end_iso).items():
+        if _iso_free not in _holiday_days:
+            _holiday_days.add(_iso_free)
+            _day_status.setdefault(_iso_free, []).append((_name_free, "var(--danger)"))
 
     # ── Zeitblöcke (Beginn/Ende/Pause) pro Tag ───────────────────────────
     _all_blocks_map: dict = {}

@@ -11,7 +11,7 @@ import datetime
 import html as _html
 import re
 _re = re
-from db import connect
+from db import connect, paid_free_days
 from auth import login_required, admin_required, sysadmin_required, current_user, timemanager_required, staffing_assign_required, team_admin_required, is_sysadmin, is_timemanager, is_team_admin, set_active, set_admin_role, set_password, set_must_change_password, unlock_account, create_user
 from calendar_seed import ALL_REGIONS, REGION_GROUPS
 from translations import t
@@ -527,6 +527,10 @@ def _build_rich_day_export(user_id: int, date_from: str, date_to: str):
         "SELECT day, holiday_name FROM calendar_days WHERE is_holiday=1 AND region=? AND day BETWEEN ? AND ?",
         (_export_region, date_from, date_to),
     ).fetchall()
+    holidays_raw = list(holidays_raw) + [
+        {"day": d, "holiday_name": n}
+        for d, n in paid_free_days(user_id, date_from, date_to).items()
+    ]
     trips_raw = db.execute(
         "SELECT start_date, end_date, destination FROM business_trips "
         "WHERE user_id=? AND start_date <= ? AND (end_date >= ? OR end_date IS NULL)",
@@ -1045,7 +1049,7 @@ def admin_users_edit(user_id: int):
     bootstrap()
     u = current_user()
     db = connect()
-    r = db.execute("SELECT id, username, is_admin, is_active, tracking_start_date, admin_role, holiday_region, admin_only, enabled_absence_types, is_approver, approval_required_types, approver_id, team_restriction, end_date, balance_rollover, is_apprentice, vacation_entitlement_self_edit, vacation_carryover_self_edit, balance_start_self_edit, schedule_self_edit FROM users WHERE id=?", (user_id,)).fetchone()
+    r = db.execute("SELECT id, username, is_admin, is_active, tracking_start_date, admin_role, holiday_region, admin_only, enabled_absence_types, is_approver, approval_required_types, approver_id, team_restriction, end_date, balance_rollover, is_apprentice, vacation_entitlement_self_edit, vacation_carryover_self_edit, balance_start_self_edit, schedule_self_edit, xmas_nye_free FROM users WHERE id=?", (user_id,)).fetchone()
     _all_approvers = db.execute("SELECT id, username, display_name FROM users WHERE is_approver=1 AND is_active=1 ORDER BY username").fetchall()
     _all_teams_edit = db.execute("SELECT id, name FROM teams ORDER BY name").fetchall()
     _cur_team_row = db.execute(
@@ -1458,6 +1462,11 @@ def admin_users_edit(user_id: int):
           <div style='margin-top:4px;'>{_region_picker("holiday_region", cur_holiday_region, include_default=True)}</div>
         </div>
         {_absence_types_html}
+        <label style='display:flex;align-items:center;gap:6px;margin-top:12px;font-size:13px;'>
+          <input type='checkbox' name='xmas_nye_free' value='1' {'checked' if r['xmas_nye_free'] else ''}>
+          🎄 {t('admin.xmas_nye_free')}
+        </label>
+        <div class='small' style='color:var(--mu);margin-top:2px;'>{t('admin.xmas_nye_free_hint')}</div>
       """)}
 
       {_section("🕐", "admin.section_worktime", f"""
@@ -1752,6 +1761,38 @@ def admin_users_edit_post(user_id: int):
             add_flash(t("flash.error"), "error")
         return redirect(f"/admin/users/{user_id}/edit#vacation")
 
+    # allow_self_edit toggle for active schedule
+    if _sec == "allow_self_edit":
+        allow = 1 if request.form.get("allow_self_edit") else 0
+        db = connect()
+        db.execute(
+            "UPDATE user_schedules SET allow_self_edit=? "
+            "WHERE user_id=? AND id=("
+            "SELECT id FROM user_schedules WHERE user_id=? "
+            "AND valid_from<=? ORDER BY valid_from DESC LIMIT 1)",
+            (allow, user_id, user_id, datetime.date.today().isoformat())
+        )
+        db.commit()
+        db.close()
+        return redirect(f"/admin/users/{user_id}/edit#schedule")
+
+    # Vacation carryover exception (via _section=carryover)
+    if _sec == "carryover":
+        co_val = request.form.get("vacation_carryover_exception", "").strip()
+        try:
+            co_num = float(co_val) if co_val else 0
+        except ValueError:
+            co_num = 0
+        db = connect()
+        db.execute(
+            "UPDATE users SET vacation_carryover_exception=?, updated_at=datetime('now') WHERE id=?",
+            (co_num, user_id)
+        )
+        db.commit()
+        db.close()
+        add_flash(t("admin.user_saved"), "success")
+        return redirect(f"/admin/users/{user_id}/edit#vacation")
+
     is_active = (request.form.get("is_active") or "0") == "1"
     set_active(user_id, is_active)
 
@@ -1794,6 +1835,15 @@ def admin_users_edit_post(user_id: int):
     db.execute(
         "UPDATE users SET holiday_region=?, updated_at=datetime('now') WHERE id=?",
         (new_region or None, user_id),
+    )
+    db.commit()
+    db.close()
+
+    # Heiligabend/Silvester bezahlt frei
+    db = connect()
+    db.execute(
+        "UPDATE users SET xmas_nye_free=?, updated_at=datetime('now') WHERE id=?",
+        (1 if request.form.get("xmas_nye_free") == "1" else 0, user_id),
     )
     db.commit()
     db.close()
@@ -1882,38 +1932,6 @@ def admin_users_edit_post(user_id: int):
     )
     db.commit()
     db.close()
-
-    # allow_self_edit toggle for active schedule
-    if request.form.get("_section") == "allow_self_edit":
-        allow = 1 if request.form.get("allow_self_edit") else 0
-        db = connect()
-        db.execute(
-            "UPDATE user_schedules SET allow_self_edit=? "
-            "WHERE user_id=? AND id=("
-            "SELECT id FROM user_schedules WHERE user_id=? "
-            "AND valid_from<=? ORDER BY valid_from DESC LIMIT 1)",
-            (allow, user_id, user_id, datetime.date.today().isoformat())
-        )
-        db.commit()
-        db.close()
-        return redirect(f"/admin/users/{user_id}/edit#schedule")
-
-    # Vacation carryover exception (via _section=carryover)
-    if request.form.get("_section") == "carryover":
-        co_val = request.form.get("vacation_carryover_exception", "").strip()
-        try:
-            co_num = float(co_val) if co_val else None
-        except ValueError:
-            co_num = None
-        db = connect()
-        db.execute(
-            "UPDATE users SET vacation_carryover_exception=?, updated_at=datetime('now') WHERE id=?",
-            (co_num, user_id)
-        )
-        db.commit()
-        db.close()
-        add_flash(t("admin.user_saved"), "success")
-        return redirect(f"/admin/users/{user_id}/edit#vacation")
 
     add_flash(t("admin.user_saved"), "success")
     return redirect(f"/admin/users/{user_id}/edit")

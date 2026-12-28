@@ -887,6 +887,8 @@ def init_db():
     )""")
     if not _col_exists(db, "users", "is_apprentice"):
         db.execute("ALTER TABLE users ADD COLUMN is_apprentice INTEGER DEFAULT 0")
+    if not _col_exists(db, "users", "xmas_nye_free"):
+        db.execute("ALTER TABLE users ADD COLUMN xmas_nye_free INTEGER NOT NULL DEFAULT 0")
 
     # v3.0.7.dev2 – Urlaubsanspruch-Tabelle
     db.execute("""CREATE TABLE IF NOT EXISTS user_vacation_entitlement (
@@ -1027,3 +1029,27 @@ def seed_defaults():
 
     db.commit()
     db.close()
+
+
+_XMAS_NYE_DAYS = (("12-24", "Heiligabend"), ("12-31", "Silvester"))
+
+
+def paid_free_days(user_id, date_from: str, date_to: str) -> dict:
+    """{ISO-Datum: Name} der persoenlich bezahlt freien Tage (Heiligabend/Silvester)
+    im Zeitraum. Leer, wenn der Schalter beim Benutzer nicht gesetzt ist."""
+    if not user_id:
+        return {}
+    db = connect()
+    try:
+        row = db.execute("SELECT xmas_nye_free FROM users WHERE id=?", (user_id,)).fetchone()
+    finally:
+        db.close()
+    if not row or not row["xmas_nye_free"]:
+        return {}
+    days = {}
+    for year in range(int(date_from[:4]), int(date_to[:4]) + 1):
+        for month_day, name in _XMAS_NYE_DAYS:
+            iso = f"{year}-{month_day}"
+            if date_from <= iso <= date_to:
+                days[iso] = name
+    return days

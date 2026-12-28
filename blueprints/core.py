@@ -2,7 +2,7 @@
 Blueprint: Kern-Routen (Index, Setup, Onboarding, Help, Manifest).
 """
 from flask import Blueprint, request, redirect, url_for, session, render_template_string, jsonify, abort
-from db import connect
+from db import connect, paid_free_days
 from auth import login_required, current_user
 from translations import t
 
@@ -668,6 +668,7 @@ def _get_missing_entry_days(user_id: int, year: int) -> set:
         }
     finally:
         db.close()
+    hol_days.update(paid_free_days(user_id, year_start, yesterday))
     missing = set()
     for iso in _iter_days(year_start, yesterday):
         if iso in days_with or iso in hol_days:
