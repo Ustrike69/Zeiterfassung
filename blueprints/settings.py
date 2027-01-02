@@ -724,7 +724,7 @@ function wizValidate(e){{
             </div>
             <div>
               <label>{t('settings.vac_carryover_lbl')}</label><br>
-              {f'<input name="carryover_days" type="number" step="0.5" min="0" value="{vac_carryover}" required style="width:120px;">' if _can_edit_vac_carryover else f'<input type="hidden" name="carryover_days" value="{vac_carryover}"><div style="font-weight:600;padding:6px 0;">{vac_carryover}</div>'}
+              {f'<input name="carryover_days" type="number" step="0.5" min="0" value="{vac_carryover if vc["carryover_manual"] else ""}" placeholder="{t("settings.vac_carryover_auto")}: {vc["carryover_auto"]:.1f}" style="width:120px;"><div class="small" style="color:var(--mu);">{t("settings.vac_carryover_auto_hint")}</div>' if _can_edit_vac_carryover else f'<input type="hidden" name="carryover_days" value="{vac_carryover}"><div style="font-weight:600;padding:6px 0;">{vac_carryover}</div>'}
             </div>
             <div><button class="btn" type="submit">{t('btn.save')}</button></div>
           </form>''' if (_can_edit_vac_entitlement or _can_edit_vac_carryover) else f'''<div style="display:flex;gap:12px;flex-wrap:wrap;margin-bottom:14px;">
@@ -1622,7 +1622,7 @@ def settings_vacation():
         </div>
         <div>
           <label>Übertrag Vorjahr (Tage)</label><br>
-          {f'<input name="carryover_days" type="number" step="0.5" min="0" value="{carryover}" required>' if _can_edit_carryover else f'<input type="hidden" name="carryover_days" value="{carryover}"><div style="font-weight:600;padding:6px 0;">{carryover}</div>'}
+          {f'<input name="carryover_days" type="number" step="0.5" min="0" value="{carryover if vc["carryover_manual"] else ""}" placeholder="{t("settings.vac_carryover_auto")}: {vc["carryover_auto"]:.1f}"><div class="small" style="color:var(--mu);">{t("settings.vac_carryover_auto_hint")}</div>' if _can_edit_carryover else f'<input type="hidden" name="carryover_days" value="{carryover}"><div style="font-weight:600;padding:6px 0;">{carryover}</div>'}
         </div>
         <div>
           <button class="btn" type="submit">Speichern</button>
@@ -1658,7 +1658,7 @@ def settings_vacation():
 @login_required
 def settings_vacation_save():
     import datetime
-    from app import bootstrap, add_flash, _set_vacation_year, _vacation_calc, _get_user_permission
+    from app import bootstrap, add_flash, _set_vacation_year, _vacation_calc, _get_user_permission, _parse_carryover_field
     bootstrap()
     u = current_user()
     year = int(request.form.get("year") or datetime.date.today().year)
@@ -1671,8 +1671,8 @@ def settings_vacation_save():
     vc = _vacation_calc(u["id"], year)
     try:
         entitlement = float(request.form.get("entitlement_days") or 0) if can_entitlement else float(vc["entitlement"])
-        carryover = float(request.form.get("carryover_days") or 0) if can_carryover else float(vc["carryover"])
-        if entitlement < 0 or carryover < 0:
+        carryover = _parse_carryover_field(request.form, can_carryover)
+        if entitlement < 0:
             raise ValueError()
     except Exception:
         add_flash(t("flash.error.invalid_days"), "error")

@@ -380,7 +380,8 @@ def onboarding():
         )
         _co_field = (
             f'<div><label>Übertrag Vorjahr</label><br>'
-            f'<input type="number" name="carryover_days" step="0.5" min="0" value="{vc["carryover"]}" required></div>'
+            f'<input type="number" name="carryover_days" step="0.5" min="0" value="{vc["carryover"] if vc["carryover_manual"] else ""}" placeholder="{t("settings.vac_carryover_auto")}: {vc["carryover_auto"]:.1f}">'
+            f'<div class="small" style="color:var(--mu);">{t("settings.vac_carryover_auto_hint")}</div></div>'
             if _can_co4 else
             f'<div><label>Übertrag Vorjahr</label><br>'
             f'<b>{vc["carryover"]:.1f}</b> <span class="small" style="color:var(--mu);">(wird vom Admin gepflegt)</span></div>'
@@ -477,7 +478,7 @@ def onboarding():
 @core_bp.post("/onboarding")
 @login_required
 def onboarding_post():
-    from app import bootstrap, add_flash, _vacation_calc, _set_start_balance_minutes, _parse_signed_hhmm_to_minutes, _get_start_balance_minutes, _fmt_minutes_signed, _parse_date_input, _workday_bit, _parse_sched_blocks_from_form, _sched_save_blocks, _sched_save_exceptions_from_form, _set_vacation_year, _coerce_minutes, _get_user_allowed_schedule_modes
+    from app import bootstrap, add_flash, _parse_carryover_field, _vacation_calc, _set_start_balance_minutes, _parse_signed_hhmm_to_minutes, _get_start_balance_minutes, _fmt_minutes_signed, _parse_date_input, _workday_bit, _parse_sched_blocks_from_form, _sched_save_blocks, _sched_save_exceptions_from_form, _set_vacation_year, _coerce_minutes, _get_user_allowed_schedule_modes
     from auth import validate_password, set_password, authenticate as _auth_check
     import datetime, re
     bootstrap()
@@ -608,8 +609,8 @@ def onboarding_post():
         vc_cur = _vacation_calc(u["id"], year)
         try:
             entitlement = float(request.form.get("entitlement_days") or 0) if _can_ent4p else float(vc_cur["entitlement"])
-            carryover = float(request.form.get("carryover_days") or 0) if _can_co4p else float(vc_cur["carryover"])
-            if entitlement < 0 or carryover < 0:
+            carryover = _parse_carryover_field(request.form, _can_co4p)
+            if entitlement < 0:
                 raise ValueError()
         except Exception:
             add_flash(t("flash.error.invalid_values"), "error")

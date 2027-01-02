@@ -17,7 +17,34 @@ def _col_exists(db, table, col):
     rows = db.execute(f"PRAGMA table_info({table})").fetchall()
     return any(r["name"] == col for r in rows)
 
+def ensure_vacation_year_schema():
+    """user_vacation_year inkl. carryover_manual (0 = Uebertrag automatisch).
+    Beim Anlegen der Spalte gelten alle Bestandszeilen einmalig als manuell."""
+    db = connect()
+    db.isolation_level = None
+    try:
+        # IMMEDIATE: Web und Bot duerfen die Migration nicht parallel ausfuehren
+        db.execute("BEGIN IMMEDIATE")
+        db.execute("""CREATE TABLE IF NOT EXISTS user_vacation_year (
+            user_id INTEGER NOT NULL,
+            year INTEGER NOT NULL,
+            entitlement_days REAL NOT NULL DEFAULT 0,
+            carryover_days REAL NOT NULL DEFAULT 0,
+            updated_at TEXT DEFAULT (datetime('now')),
+            carryover_manual INTEGER NOT NULL DEFAULT 0,
+            PRIMARY KEY (user_id, year),
+            FOREIGN KEY(user_id) REFERENCES users(id) ON DELETE CASCADE
+        )""")
+        if not _col_exists(db, "user_vacation_year", "carryover_manual"):
+            db.execute("ALTER TABLE user_vacation_year ADD COLUMN carryover_manual INTEGER NOT NULL DEFAULT 0")
+            db.execute("UPDATE user_vacation_year SET carryover_manual=1")
+        db.execute("COMMIT")
+    finally:
+        db.close()
+
+
 def init_db():
+    ensure_vacation_year_schema()
     db = connect()
     db.execute("""CREATE TABLE IF NOT EXISTS users(
         id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -1034,16 +1061,19 @@ def seed_defaults():
 _XMAS_NYE_DAYS = (("12-24", "Heiligabend"), ("12-31", "Silvester"))
 
 
-def paid_free_days(user_id, date_from: str, date_to: str) -> dict:
+def paid_free_days(user_id, date_from: str, date_to: str, db=None) -> dict:
     """{ISO-Datum: Name} der persoenlich bezahlt freien Tage (Heiligabend/Silvester)
     im Zeitraum. Leer, wenn der Schalter beim Benutzer nicht gesetzt ist."""
     if not user_id:
         return {}
-    db = connect()
+    _own_conn = db is None
+    if _own_conn:
+        db = connect()
     try:
         row = db.execute("SELECT xmas_nye_free FROM users WHERE id=?", (user_id,)).fetchone()
     finally:
-        db.close()
+        if _own_conn:
+            db.close()
     if not row or not row["xmas_nye_free"]:
         return {}
     days = {}

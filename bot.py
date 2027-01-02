@@ -506,129 +506,11 @@ def _calc_balance_end_at(user_id: int, end_iso: str) -> int:
     return int(running)
 
 
-def _get_vacation_year(user_id: int, year: int) -> dict:
-    db = connect()
-    try:
-        r = db.execute(
-            "SELECT entitlement_days, carryover_days FROM user_vacation_year WHERE user_id=? AND year=?",
-            (user_id, year),
-        ).fetchone()
-        return {
-            "entitlement_days": float(r["entitlement_days"]) if r else 0.0,
-            "carryover_days": float(r["carryover_days"]) if r else 0.0,
-        }
-    except Exception:
-        return {"entitlement_days": 0.0, "carryover_days": 0.0}
-    finally:
-        db.close()
-
-
-def _vacation_used_days(user_id: int, year: int) -> float:
-    db = connect()
-    try:
-        rows = db.execute(
-            """SELECT a.date_from, a.date_to, a.is_half_day
-               FROM absences a
-               JOIN absence_types t ON t.id=a.type_id
-               WHERE a.user_id=? AND SUBSTR(a.date_from,1,4)=?
-               AND LOWER(t.name) LIKE '%urlaub%'""",
-            (user_id, str(year)),
-        ).fetchall()
-    finally:
-        db.close()
-    total = 0.0
-    for row in rows:
-        if row["is_half_day"]:
-            total += 0.5
-        else:
-            for iso in _iter_days(str(row["date_from"])[:10], str(row["date_to"])[:10]):
-                if _is_holiday(iso, user_id):
-                    continue
-                schedule = _get_user_schedule_for_day(user_id, iso)
-                if _is_workday_for_user(iso, schedule):
-                    total += 1.0
-    return total
-
-
-def _vacation_used_days_started_by(user_id: int, year: int, deadline_iso: str) -> float:
-    db = connect()
-    try:
-        rows = db.execute(
-            """SELECT a.date_from, a.date_to, a.is_half_day
-               FROM absences a
-               JOIN absence_types t ON t.id=a.type_id
-               WHERE a.user_id=? AND SUBSTR(a.date_from,1,4)=?
-               AND a.date_from<=?
-               AND LOWER(t.name) LIKE '%urlaub%'""",
-            (user_id, str(year), deadline_iso),
-        ).fetchall()
-    finally:
-        db.close()
-    total = 0.0
-    for row in rows:
-        if row["is_half_day"]:
-            total += 0.5
-        else:
-            for iso in _iter_days(str(row["date_from"])[:10], str(row["date_to"])[:10]):
-                if _is_holiday(iso, user_id):
-                    continue
-                schedule = _get_user_schedule_for_day(user_id, iso)
-                if _is_workday_for_user(iso, schedule):
-                    total += 1.0
-    return total
-
-
-def _get_vacation_carryover_exception(user_id: int) -> int:
-    db = connect()
-    try:
-        r = db.execute(
-            "SELECT vacation_carryover_exception FROM users WHERE id=?", (user_id,)
-        ).fetchone()
-        return int(r["vacation_carryover_exception"] or 0) if r else 0
-    finally:
-        db.close()
-
-
-def _get_vacation_carryover_override(user_id: int, year: int):
-    db = connect()
-    try:
-        r = db.execute(
-            "SELECT carryover_days FROM vacation_carryover_overrides WHERE user_id=? AND year=?",
-            (user_id, year),
-        ).fetchone()
-        return dict(r) if r else None
-    except Exception:
-        return None
-    finally:
-        db.close()
-
-
 def _vacation_calc(user_id: int, year: int) -> dict:
-    today = datetime.date.today()
-    vac = _get_vacation_year(user_id, year)
-    entitlement = float(vac.get("entitlement_days", 0.0) or 0.0)
-    carryover = float(vac.get("carryover_days", 0.0) or 0.0)
-    deadline = datetime.date(year, 3, 31)
-    deadline_iso = deadline.isoformat()
-    deadline_passed = today > deadline
-    used_total = float(_vacation_used_days(user_id, year) or 0.0)
-    carryover_exception = _get_vacation_carryover_exception(user_id)
-    if carryover_exception:
-        override = _get_vacation_carryover_override(user_id, year)
-        effective_carryover = float(override["carryover_days"]) if override else carryover
-    else:
-        carryover_started = float(_vacation_used_days_started_by(user_id, year, deadline_iso) or 0.0)
-        effective_carryover = min(carryover, carryover_started) if deadline_passed else carryover
-    remaining_total = max(0.0, entitlement + effective_carryover - used_total)
-    return {
-        "entitlement": entitlement,
-        "carryover": carryover,
-        "effective_carryover": effective_carryover,
-        "used_total": used_total,
-        "remaining_total": remaining_total,
-        "deadline_iso": deadline_iso,
-        "deadline_passed": deadline_passed,
-    }
+    """Dieselbe Berechnung wie im Web (app._vacation_calc)."""
+    from app import app as _flask_app, _vacation_calc as _shared_vacation_calc
+    with _flask_app.app_context():
+        return _shared_vacation_calc(user_id, year)
 
 
 def _get_missing_entry_days(user_id: int, year: int) -> list[str]:
@@ -1180,8 +1062,8 @@ async def cmd_urlaub(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None
         lines.append(f"Übertrag: *{vc['effective_carryover']:.1f}* Tage")
     lines.append(f"Genommen: *{vc['used_total']:.1f}* Tage")
     lines.append(f"Verfügbar: *{vc['remaining_total']:.1f}* Tage")
-    if not vc["deadline_passed"] and vc["carryover"] > 0:
-        lines.append(f"\n⚠️ Übertrag verfällt am {_fmt_date_de(vc['deadline_iso'])}")
+    if not vc["carryover_exception"] and not vc["deadline_passed"] and vc["carryover"] > 0:
+        lines.append(f"\n⚠️ Übertrag verfällt am {_fmt_date_de(vc['deadline'])}")
     await update.message.reply_text("\n".join(lines), parse_mode="Markdown")
 
 

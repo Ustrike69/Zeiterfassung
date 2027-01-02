@@ -305,6 +305,9 @@ def export_user_data(user_id: int) -> tuple:
             "SELECT valid_from, mode, weekly_minutes, workdays_mask, mon_minutes, tue_minutes, "
             "wed_minutes, thu_minutes, fri_minutes, sat_minutes, sun_minutes, block_weekends_holidays "
             "FROM user_schedules WHERE user_id=? ORDER BY valid_from", (user_id,)).fetchall()),
+        "user_vacation_year": _rows(db.execute(
+            "SELECT year, entitlement_days, carryover_days, carryover_manual "
+            "FROM user_vacation_year WHERE user_id=? ORDER BY year", (user_id,)).fetchall()),
         "vacation_carryover_overrides": _rows(db.execute(
             "SELECT year, carryover_days, valid_until, comment "
             "FROM vacation_carryover_overrides WHERE user_id=? ORDER BY year", (user_id,)).fetchall()),
@@ -400,6 +403,18 @@ def import_user_data(json_data: bytes, target_user_id: int) -> dict:
                  r.get("sun_minutes", 0), r.get("block_weekends_holidays", 1)),
             )
             s["schedules"] += 1
+        except Exception:
+            s["skipped"] += 1
+
+    # Backups ohne carryover_manual: Wert gilt als manuell
+    for r in data.get("user_vacation_year") or []:
+        try:
+            db.execute(
+                "INSERT OR IGNORE INTO user_vacation_year"
+                "(user_id, year, entitlement_days, carryover_days, carryover_manual) VALUES(?,?,?,?,?)",
+                (target_user_id, r["year"], r.get("entitlement_days", 0),
+                 r.get("carryover_days", 0), r.get("carryover_manual", 1)),
+            )
         except Exception:
             s["skipped"] += 1
 

@@ -302,6 +302,178 @@ try:
           zapp._calc_balance_end_at(u_bal2, '2026-06-14') == 120)
 
     # ══════════════════════════════════════════════════════════════════════════
+    # 4. Urlaubsübertrag ins neue Jahr
+    # ══════════════════════════════════════════════════════════════════════════
+    print("\n=== _vacation_calc: Urlaubsübertrag ===")
+    import datetime as dt
+    import json
+    import backup as zbackup
+    import bot as zbot
+
+    zapp._ensure_vacation_schema()
+    zapp._ensure_vacation_carryover_schema()
+    JAN = dt.date(2027, 1, 2)
+    APR = dt.date(2027, 4, 1)
+
+    def sql(statement, *args):
+        db = fresh_db()
+        db.execute(statement, args)
+        db.commit()
+        db.close()
+
+    def add_vacation(uid, start, workdays):
+        """Urlaub ab `start` über `workdays` Werktage (Mo-Fr)."""
+        d = dt.date.fromisoformat(start)
+        last, n = d, 0
+        while n < workdays:
+            if d.weekday() < 5:
+                last, n = d, n + 1
+            d += dt.timedelta(days=1)
+        sql("INSERT INTO absences (user_id, type_id, date_from, date_to, is_half_day) "
+            "SELECT ?, id, ?, ?, 0 FROM absence_types WHERE name='Urlaub'",
+            uid, start, last.isoformat())
+
+    def vac_user(name, ent=24, carry=2, taken=24, exc_years=(2026,), start='2026-01-01', row=True):
+        db = fresh_db()
+        uid = create_user(db, name, tracking_start=start)
+        insert_weekly_schedule(db, uid)
+        db.close()
+        sql("INSERT INTO user_vacation_entitlement (user_id, days, valid_from) VALUES (?,?,'2026-01-01')", uid, ent)
+        if row:
+            zapp._set_vacation_year(uid, 2026, ent, carry)
+        if exc_years:
+            sql("UPDATE users SET vacation_carryover_exception=1 WHERE id=?", uid)
+            for y in exc_years:
+                zapp._upsert_vacation_carryover_override(uid, y, carry, None, '')
+        if taken:
+            add_vacation(uid, '2026-06-01', taken)
+        return uid
+
+    calc = zapp._vacation_calc
+
+    u = vac_user('v_a')
+    r26, r27 = calc(u, 2026, today=JAN), calc(u, 2027, today=JAN)
+    check("a) 2026: Rest 2, Ausnahme aktiv",
+          r26["remaining_total"] == 2 and r26["carryover_exception"] is True)
+    check("a) 2027: Übertrag 2 automatisch, keine Ausnahme",
+          r27["carryover"] == 2 and r27["effective_carryover"] == 2
+          and not r27["carryover_manual"] and r27["carryover_exception"] is False)
+
+    r = calc(u, 2027, today=APR)
+    check("b) 01.04.2027 ohne Urlaub bis 31.03.: 2 Tage verfallen",
+          r["effective_carryover"] == 0 and r["carryover_forfeited"] == 2 and r["remaining_total"] == 24)
+
+    u = vac_user('v_c')
+    add_vacation(u, '2027-03-30', 5)
+    r = calc(u, 2027, today=APR)
+    check("c) Urlaubsbeginn bis 31.03.: Übertrag bleibt", r["effective_carryover"] == 2)
+    u = vac_user('v_c2')
+    add_vacation(u, '2027-03-31', 1)
+    check("c) nur 1 Tag angetreten: 1 Tag bleibt",
+          calc(u, 2027, today=APR)["effective_carryover"] == 1)
+
+    u = vac_user('v_d', ent=39, taken=43)
+    check("d) Vorjahr überzogen (41 verfügbar, 43 genommen): Übertrag 0",
+          calc(u, 2027, today=JAN)["carryover"] == 0)
+
+    u = vac_user('v_e')
+    zapp._set_vacation_year(u, 2027, 24, 0)
+    r = calc(u, 2027, today=JAN)
+    check("e) manuelle 0 bleibt 0", r["carryover"] == 0 and r["carryover_manual"])
+    zapp._set_vacation_year(u, 2027, 25)
+    r = calc(u, 2027, today=JAN)
+    check("e) Anspruch speichern ohne Übertrag: manuelle 0 bleibt",
+          r["carryover"] == 0 and r["carryover_manual"] and r["entitlement"] == 25)
+    zapp._set_vacation_year(u, 2027, 25, None)
+    check("e) leeres Feld stellt zurück auf automatisch", calc(u, 2027, today=JAN)["carryover"] == 2)
+
+    u = vac_user('v_f')
+    zapp._set_vacation_year(u, 2027, 26)
+    r = calc(u, 2027, today=JAN)
+    check("f) nur Anspruch speichern: Übertrag bleibt automatisch",
+          r["carryover"] == 2 and not r["carryover_manual"])
+    add_vacation(u, '2026-12-01', 1)
+    check("f) spätere Abwesenheit im Vorjahr ändert den Übertrag",
+          calc(u, 2027, today=JAN)["carryover"] == 1)
+
+    parse = zapp._parse_carryover_field
+    check("f) Formularfeld: fehlt/ohne Recht = unverändert, leer = automatisch, 0 = manuell",
+          parse({}) is zapp._KEEP_CARRYOVER and parse({"carryover_days": "3"}, False) is zapp._KEEP_CARRYOVER
+          and parse({"carryover_days": ""}) is None and parse({"carryover_days": "0"}) == 0.0)
+
+    u = vac_user('v_g', exc_years=(2027,))
+    check("g) Eintrag nur für 2027: Ausnahme 2027, nicht 2026",
+          calc(u, 2027, today=APR)["carryover_exception"] and not calc(u, 2026, today=APR)["carryover_exception"])
+
+    u = vac_user('v_h', taken=0, exc_years=(), start='2026-08-01', row=False)
+    check("h) Startjahr ohne Urlaubszeile: kein automatischer Übertrag",
+          calc(u, 2027, today=JAN)["carryover"] == 0)
+    zapp._set_vacation_year(u, 2026, 10)
+    check("h) Startjahr mit Urlaubszeile: Rest wird übertragen",
+          calc(u, 2027, today=JAN)["carryover"] == 10)
+    check("h) Jahr vor tracking_start_date: 0", calc(u, 2025, today=JAN)["carryover"] == 0)
+
+    u = vac_user('v_i', taken=20, exc_years=())
+    r28 = calc(u, 2028, today=dt.date(2028, 1, 2))
+    check("i) über zwei Jahre: verfallene Tage zählen nicht doppelt", r28["carryover"] == 24)
+
+    u = vac_user('v_j', taken=20, exc_years=())
+    sql("UPDATE users SET tracking_start_date=NULL WHERE id=?", u)
+    check("j) ohne tracking_start_date: ab erstem Jahr mit Daten",
+          calc(u, 2027, today=JAN)["carryover"] == 4 and calc(u, 2026, today=JAN)["carryover"] == 2
+          and calc(u, 2025, today=JAN)["carryover"] == 0)
+
+    u = vac_user('v_k')
+    with zapp.app.app_context():
+        web = [calc(u, y) for y in (2026, 2027)]
+    check("k) Bot und Web liefern dieselben Werte", [zbot._vacation_calc(u, y) for y in (2026, 2027)] == web)
+
+    zapp._set_vacation_year(u, 2027, 24)
+    zapp._set_vacation_year(u, 2028, 24, 0)
+    data, _ = zbackup.export_user_data(u)
+    db = fresh_db()
+    target = create_user(db, 'v_l')
+    db.close()
+    zbackup.import_user_data(data, target)
+
+    def stored(uid):
+        db = fresh_db()
+        rows = db.execute("SELECT year, carryover_days, carryover_manual FROM user_vacation_year "
+                          "WHERE user_id=? ORDER BY year", (uid,)).fetchall()
+        db.close()
+        return [tuple(x) for x in rows]
+
+    check("l) Backup Export/Import behält carryover_manual",
+          stored(target) == stored(u) == [(2026, 2.0, 1), (2027, 0.0, 0), (2028, 0.0, 1)])
+    old = json.loads(data)
+    for row in old["user_vacation_year"]:
+        del row["carryover_manual"]
+    db = fresh_db()
+    target2 = create_user(db, 'v_l2')
+    db.close()
+    zbackup.import_user_data(json.dumps(old).encode(), target2)
+    check("l) Backup ohne carryover_manual gilt als manuell",
+          [x[2] for x in stored(target2)] == [1, 1, 1])
+
+    main_db = zdb.DB_FILENAME
+    legacy = main_db + ".legacy"
+    zdb.DB_FILENAME = legacy
+    try:
+        sql("CREATE TABLE user_vacation_year (user_id INTEGER, year INTEGER, entitlement_days REAL, "
+            "carryover_days REAL NOT NULL DEFAULT 0, updated_at TEXT, PRIMARY KEY (user_id, year))")
+        sql("INSERT INTO user_vacation_year (user_id, year, entitlement_days) VALUES (1, 2026, 24)")
+        zdb.ensure_vacation_year_schema()
+        sql("INSERT INTO user_vacation_year (user_id, year, entitlement_days) VALUES (1, 2027, 24)")
+        zdb.ensure_vacation_year_schema()
+        check("m) Migration: Bestand = manuell, nur einmalig",
+              [x[2] for x in stored(1)] == [1, 0])
+    finally:
+        zdb.DB_FILENAME = main_db
+        for suffix in ("", "-wal", "-shm"):
+            if os.path.exists(legacy + suffix):
+                os.unlink(legacy + suffix)
+
+    # ══════════════════════════════════════════════════════════════════════════
     # Ergebnis
     # ══════════════════════════════════════════════════════════════════════════
     print(f"\n{_passed} bestanden, {_failed} fehlgeschlagen")

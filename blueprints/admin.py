@@ -26,6 +26,14 @@ _PERM_DEFS = [
 ]
 
 
+def _users_with_carryover_entry_this_year() -> set:
+    db = connect()
+    rows = db.execute("SELECT user_id FROM vacation_carryover_overrides WHERE year=?",
+                      (datetime.date.today().year,)).fetchall()
+    db.close()
+    return {r["user_id"] for r in rows}
+
+
 @admin_bp.post("/settings/admin-only")
 @login_required
 def settings_admin_only():
@@ -679,6 +687,7 @@ def admin_users():
     db.close()
 
     trs = ""
+    _exc_this_year = _users_with_carryover_entry_this_year()
     for r in users:
         display = r["display_name"] or r["username"]
         sub = r["username"] if r["display_name"] else ""
@@ -702,7 +711,7 @@ def admin_users():
                 f'<button class="btn btn-sm" type="submit" title="{t("admin.identity_btn")}">{t("admin.identity_btn")}</button></form>'
             )
         carryover_exc_badge = ""
-        if r["vacation_carryover_exception"]:
+        if r["vacation_carryover_exception"] and r["id"] in _exc_this_year:
             carryover_exc_badge = " <span class='small' style='color:#d97706;'>Übertrag⚡</span>"
         contouring_on = int(r["contouring_enabled"]) if r["contouring_enabled"] is not None else 1
         csd = str(r["contouring_start_date"] or "")[:10]
@@ -2646,8 +2655,8 @@ def admin_vacation_carryover(user_id: int):
       </div>
 
       <p class="small">
-        Standardregel: Übertrag verfällt am 31.03. des Folgejahres.<br>
-        Ausnahme: Übertrag bleibt unbegrenzt gültig – Betrag aus der Tabelle unten wird verwendet.
+        {t('admin.carryover_rule_standard')}<br>
+        {t('admin.carryover_rule_exception')}
       </p>
 
       <h3 style="margin-top:14px;">Bestehende Ausnahmen</h3>
@@ -2660,7 +2669,7 @@ def admin_vacation_carryover(user_id: int):
           <label style="display:flex;align-items:center;gap:8px;font-weight:600;cursor:pointer;">
             <input type="checkbox" name="exception" value="1" {checked} id="exc-cb"
               onchange="document.getElementById('exc-fields').style.display=this.checked?'block':'none';">
-            Ausnahme gilt (kein Verfall am 31.03.)
+            {t('admin.carryover_exception_checkbox')}
           </label>
         </div>
         <div id="exc-fields" style="display:{'block' if exception_on else 'none'};border-left:3px solid #f59e0b;padding-left:14px;margin-bottom:14px;">
@@ -3151,6 +3160,7 @@ def admin_home():
     sched_trs = ""
     vac_trs = ""
     tm_user_trs = ""
+    _exc_this_year = _users_with_carryover_entry_this_year()
     for r in all_users:
         uid = r["id"]
         display = r["display_name"] or r["username"]
@@ -3269,7 +3279,7 @@ def admin_home():
 
         # Vacation row
         exc_on = int(r["vacation_carryover_exception"] or 0)
-        exc_badge = f" <span class='small' style='color:#d97706;'>{t('admin.carryover_exception_badge')}</span>" if exc_on else ""
+        exc_badge = f" <span class='small' style='color:#d97706;'>{t('admin.carryover_exception_badge')}</span>" if exc_on and r["id"] in _exc_this_year else ""
         vac_trs += (
             f'<tr><td>{display}{sub_html}{exc_badge}</td>'
             f'<td><a class="btn btn-sm" href="/admin/users/{uid}/edit#vacation">{t("btn.edit")}</a></td></tr>'
@@ -7810,7 +7820,7 @@ def _ts_wizard_indicator(step: int, team_id: int) -> str:
 @team_admin_required
 def admin_team_settings_wizard():
     from app import (bootstrap, flash_html, layout, APP_VERSION, add_flash, _parse_date_input,
-                     _date_input, _vacation_calc, _set_vacation_year, _get_start_balance_minutes,
+                     _date_input, _vacation_calc, _set_vacation_year, _parse_carryover_field, _get_start_balance_minutes,
                      _set_start_balance_minutes, _fmt_minutes_signed, _parse_signed_hhmm_to_minutes,
                      _fmt_date_de)
     import datetime as _dt
@@ -7860,8 +7870,8 @@ def admin_team_settings_wizard():
         _year_q = _dt.date.today().year
         try:
             _ent_q = float(request.form.get("entitlement_days") or 0)
-            _co_q = float(request.form.get("carryover_days") or 0)
-            if _ent_q < 0 or _co_q < 0:
+            _co_q = _parse_carryover_field(request.form)
+            if _ent_q < 0:
                 raise ValueError()
             _set_vacation_year(_mid, _year_q, _ent_q, _co_q)
         except Exception:
@@ -8055,7 +8065,7 @@ def admin_team_settings_wizard():
                 <div><label class="small" style="color:var(--mu);">Urlaub {_year_m} (Tage)</label><br>
                   <input type="number" name="entitlement_days" step="0.5" min="0" value="{vc_m['entitlement']}" style="width:90px;"></div>
                 <div><label class="small" style="color:var(--mu);">Übertrag (Tage)</label><br>
-                  <input type="number" name="carryover_days" step="0.5" min="0" value="{vc_m['carryover']}" style="width:90px;"></div>
+                  <input type="number" name="carryover_days" step="0.5" min="0" value="{vc_m['carryover'] if vc_m['carryover_manual'] else ''}" placeholder="{t('settings.vac_carryover_auto')}: {vc_m['carryover_auto']:.1f}" title="{t('settings.vac_carryover_auto_hint')}" style="width:90px;"></div>
                 <div><label class="small" style="color:var(--mu);">Startsaldo</label><br>
                   <input type="text" name="start_balance" value="{_sb_m}" placeholder="+00:00" style="width:90px;"></div>
                 <button class="btn btn-sm primary" type="submit">Speichern</button>

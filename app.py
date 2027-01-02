@@ -8,6 +8,7 @@ import html as _html
 import os
 import json as _json
 from db import init_db, seed_defaults, db_path, connect, paid_free_days
+from db import ensure_vacation_year_schema
 from calendar_seed import seed_all_regions_if_needed, REGION_GROUPS, ALL_REGIONS
 from auth import (has_users, create_user, authenticate, current_user, login_required,
                   admin_required, sysadmin_required, timemanager_required, hr_required,
@@ -39,7 +40,7 @@ from blueprints.ai_assistant import ai_assistant_bp
 from blueprints.passkeys import passkeys_bp
 
 
-APP_VERSION = "v3.1.6"
+APP_VERSION = "v3.1.7.dev1"
 
 IS_DEV = os.environ.get("ZEITERFASSUNG_DEV_MODE") == "1"
 if IS_DEV:
@@ -1200,23 +1201,7 @@ def _set_expected_override_minutes(user_id: int, iso_day: str, minutes):
 # --- Urlaub (Anspruch / Resturlaub) ---
 
 def _ensure_vacation_schema() -> None:
-    db = connect()
-    cur = db.cursor()
-    cur.execute(
-        """
-        CREATE TABLE IF NOT EXISTS user_vacation_year (
-            user_id INTEGER NOT NULL,
-            year INTEGER NOT NULL,
-            entitlement_days REAL NOT NULL DEFAULT 0,
-            carryover_days REAL NOT NULL DEFAULT 0,
-            updated_at TEXT DEFAULT (datetime('now')),
-            PRIMARY KEY (user_id, year),
-            FOREIGN KEY(user_id) REFERENCES users(id) ON DELETE CASCADE
-        );
-        """
-    )
-    db.commit()
-    db.close()
+    ensure_vacation_year_schema()
 
 
 def _ensure_vacation_carryover_schema() -> None:
@@ -1285,52 +1270,42 @@ def _ensure_contoured_days_schema() -> None:
     db.close()
 
 
-def _get_vacation_year(user_id: int, year: int) -> dict:
-    db = connect()
-    try:
-        _ensure_vacation_schema()
-        r = db.execute(
-            "SELECT entitlement_days, carryover_days FROM user_vacation_year WHERE user_id=? AND year=?",
-            (int(user_id), int(year)),
-        ).fetchone()
-        if not r:
-            return {"entitlement_days": 0.0, "carryover_days": 0.0}
-        return {"entitlement_days": float(r["entitlement_days"] or 0), "carryover_days": float(r["carryover_days"] or 0)}
-    finally:
-        db.close()
+# Sentinel: gespeicherten Uebertrag (und ob er manuell ist) nicht anfassen
+_KEEP_CARRYOVER = object()
 
 
-def _set_vacation_year(user_id: int, year: int, entitlement_days: float, carryover_days: float) -> None:
+def _set_vacation_year(user_id: int, year: int, entitlement_days: float, carryover_days=_KEEP_CARRYOVER) -> None:
+    """carryover_days: Zahl = manuell (auch 0), None = automatisch, _KEEP_CARRYOVER = unveraendert."""
+    keep = carryover_days is _KEEP_CARRYOVER
+    manual = 0 if keep or carryover_days is None else 1
+    value = float(carryover_days) if manual else 0.0
+    update = "entitlement_days=excluded.entitlement_days, updated_at=datetime('now')"
+    if not keep:
+        update += ", carryover_days=excluded.carryover_days, carryover_manual=excluded.carryover_manual"
     db = connect()
     try:
-        _ensure_vacation_schema()
         db.execute(
-            """
-            INSERT INTO user_vacation_year(user_id, year, entitlement_days, carryover_days, updated_at)
-            VALUES(?,?,?,?,datetime('now'))
-            ON CONFLICT(user_id, year) DO UPDATE SET
-              entitlement_days=excluded.entitlement_days,
-              carryover_days=excluded.carryover_days,
-              updated_at=datetime('now')
-            """,
-            (int(user_id), int(year), float(entitlement_days), float(carryover_days)),
+            "INSERT INTO user_vacation_year(user_id, year, entitlement_days, carryover_days, carryover_manual, updated_at) "
+            "VALUES(?,?,?,?,?,datetime('now')) "
+            f"ON CONFLICT(user_id, year) DO UPDATE SET {update}",
+            (int(user_id), int(year), float(entitlement_days), value, manual),
         )
         db.commit()
     finally:
         db.close()
 
 
-def _get_vacation_carryover_exception(user_id: int) -> int:
-    db = connect()
-    try:
-        r = db.execute(
-            "SELECT vacation_carryover_exception FROM users WHERE id=?", (user_id,)
-        ).fetchone()
-        return int(r["vacation_carryover_exception"] or 0) if r else 0
-    except Exception:
-        return 0
-    finally:
-        db.close()
+def _parse_carryover_field(form, allowed: bool = True):
+    """Formularfeld carryover_days: fehlt/ohne Recht = unveraendert, leer = automatisch."""
+    raw = form.get("carryover_days")
+    if not allowed or raw is None:
+        return _KEEP_CARRYOVER
+    if not raw.strip():
+        return None
+    value = float(raw)
+    if value < 0:
+        raise ValueError("carryover_days < 0")
+    return value
 
 
 def _set_vacation_carryover_exception(user_id: int, value: int) -> None:
@@ -1341,19 +1316,6 @@ def _set_vacation_carryover_exception(user_id: int, value: int) -> None:
             (1 if value else 0, user_id),
         )
         db.commit()
-    finally:
-        db.close()
-
-
-def _get_vacation_carryover_override(user_id: int, year: int):
-    db = connect()
-    try:
-        r = db.execute(
-            "SELECT id, carryover_days, valid_until, comment FROM vacation_carryover_overrides "
-            "WHERE user_id=? AND year=?",
-            (user_id, year),
-        ).fetchone()
-        return dict(r) if r else None
     finally:
         db.close()
 
@@ -1404,19 +1366,37 @@ def _delete_vacation_carryover_override(user_id: int, year: int) -> None:
         db.close()
 
 
-def _is_user_workday_by_schedule(user_id: int, iso_day: str) -> bool:
+def _is_user_workday_by_schedule(user_id: int, iso_day: str, db=None) -> bool:
     """Workday according to schedule + weekend/holiday blocking, but without absence logic."""
-    if paid_free_days(user_id, iso_day, iso_day):
+    if paid_free_days(user_id, iso_day, iso_day, db=db):
         return False
-    sched = _normalize_schedule(_get_user_schedule_for_day(user_id, iso_day))
-    if int(sched.get("block_weekends_holidays", 1)) == 1 and _blocked_by_calendar(iso_day, user_id):
+    sched = _normalize_schedule(_get_user_schedule_for_day(user_id, iso_day, db=db))
+    if int(sched.get("block_weekends_holidays", 1)) == 1 and _blocked_by_calendar(iso_day, user_id, db=db):
         return False
     d = datetime.date.fromisoformat(iso_day)
     mask = int(sched.get("workdays_mask", _default_workdays_mask()))
     return _mask_allows(mask, d.weekday())
 
 
-def _vacation_used_days(user_id: int, year: int, date_to_limit: str | None = None) -> float:
+def _sum_vacation_workdays(db, user_id: int, rows, y0, y1) -> float:
+    used = 0.0
+    for a in rows:
+        d0 = max(datetime.date.fromisoformat(str(a["date_from"])), y0)
+        d1 = min(datetime.date.fromisoformat(str(a["date_to"])), y1)
+        # half day only when single-day
+        if int(a["is_half_day"] or 0) == 1 and d0 == d1:
+            if _is_user_workday_by_schedule(user_id, d0.isoformat(), db=db):
+                used += 0.5
+            continue
+        cur = d0
+        while cur <= d1:
+            if _is_user_workday_by_schedule(user_id, cur.isoformat(), db=db):
+                used += 1.0
+            cur += datetime.timedelta(days=1)
+    return float(used)
+
+
+def _vacation_used_days(user_id: int, year: int, date_to_limit: str | None = None, db=None) -> float:
     """Count used vacation days (type contains 'Urlaub') in a year.
     Counts only on user workdays (weekends/holidays excluded according to schedule settings).
     Half-day counts 0.5 (only valid when from=to).
@@ -1432,7 +1412,9 @@ def _vacation_used_days(user_id: int, year: int, date_to_limit: str | None = Non
         except Exception:
             pass
 
-    db = connect()
+    _own_conn = db is None
+    if _own_conn:
+        db = connect()
     try:
         rows = db.execute(
             """
@@ -1445,40 +1427,21 @@ def _vacation_used_days(user_id: int, year: int, date_to_limit: str | None = Non
             """,
             (int(user_id), y0.isoformat(), y1.isoformat()),
         ).fetchall()
+        used = _sum_vacation_workdays(db, user_id, rows, y0, y1)
     finally:
-        db.close()
+        if _own_conn:
+            db.close()
+    return used
 
-    used = 0.0
-    for a in rows:
-        d0 = datetime.date.fromisoformat(str(a["date_from"]))
-        d1 = datetime.date.fromisoformat(str(a["date_to"]))
-        if d0 < y0:
-            d0 = y0
-        if d1 > y1:
-            d1 = y1
 
-        # half day only when single-day
-        if int(a["is_half_day"] or 0) == 1 and d0 == d1:
-            iso = d0.isoformat()
-            if _is_user_workday_by_schedule(user_id, iso):
-                used += 0.5
-            continue
-
-        cur = d0
-        while cur <= d1:
-            iso = cur.isoformat()
-            if _is_user_workday_by_schedule(user_id, iso):
-                used += 1.0
-            cur += datetime.timedelta(days=1)
-
-    return float(used)
-
-def _vacation_used_days_started_by(user_id: int, year: int, deadline_iso: str) -> float:
+def _vacation_used_days_started_by(user_id: int, year: int, deadline_iso: str, db=None) -> float:
     """Count workday vacation days in `year` for entries whose date_from <= deadline_iso.
     The full duration is counted (days after the deadline are included if the entry started before it)."""
     y0 = datetime.date(int(year), 1, 1)
     y1 = datetime.date(int(year), 12, 31)
-    db = connect()
+    _own_conn = db is None
+    if _own_conn:
+        db = connect()
     try:
         rows = db.execute(
             """
@@ -1492,38 +1455,25 @@ def _vacation_used_days_started_by(user_id: int, year: int, deadline_iso: str) -
             """,
             (int(user_id), deadline_iso, y0.isoformat(), y1.isoformat()),
         ).fetchall()
+        used = _sum_vacation_workdays(db, user_id, rows, y0, y1)
     finally:
-        db.close()
-    used = 0.0
-    for a in rows:
-        d0 = datetime.date.fromisoformat(str(a["date_from"]))
-        d1 = datetime.date.fromisoformat(str(a["date_to"]))
-        if d0 < y0:
-            d0 = y0
-        if d1 > y1:
-            d1 = y1
-        if int(a["is_half_day"] or 0) == 1 and d0 == d1:
-            if _is_user_workday_by_schedule(user_id, d0.isoformat()):
-                used += 0.5
-            continue
-        cur = d0
-        while cur <= d1:
-            if _is_user_workday_by_schedule(user_id, cur.isoformat()):
-                used += 1.0
-            cur += datetime.timedelta(days=1)
-    return float(used)
+        if _own_conn:
+            db.close()
+    return used
 
-
-def _get_vacation_entitlement(user_id: int, year: int) -> float:
+def _get_vacation_entitlement(user_id: int, year: int, db=None) -> float:
     """Return vacation entitlement for user+year from user_vacation_entitlement table, else app default."""
     try:
-        db = connect()
+        _own_conn = db is None
+        if _own_conn:
+            db = connect()
         row = db.execute("""
             SELECT days FROM user_vacation_entitlement
             WHERE user_id=? AND valid_from <= ?
             ORDER BY valid_from DESC LIMIT 1
         """, (user_id, f"{year}-12-31")).fetchone()
-        db.close()
+        if _own_conn:
+            db.close()
         if row:
             return float(row["days"])
     except Exception:
@@ -1547,31 +1497,78 @@ def _auto_lock_expired_users() -> None:
         pass
 
 
-def _vacation_calc(user_id: int, year: int) -> dict:
-    """Central vacation calculation. Returns all metrics needed for display and the homepage."""
-    today = datetime.date.today()
-    vac = _get_vacation_year(user_id, year)
-    entitlement = float(vac.get("entitlement_days", 0.0) or 0.0)
+def _vacation_calc(user_id: int, year: int, today: "datetime.date | None" = None, db=None) -> dict:
+    """Central vacation calculation for web and bot.
+
+    Ohne manuellen Wert ist der Uebertrag der Rest des Vorjahres. Er wird bei jedem
+    Aufruf vom ersten Jahr (tracking_start_date, sonst erstes Jahr mit Daten) aufwaerts
+    berechnet und nirgends gespeichert. Aus dem ersten Jahr wird nur uebertragen,
+    wenn dafuer eine Zeile in user_vacation_year existiert.
+    """
+    today = today or datetime.date.today()
+    _own_conn = db is None
+    if _own_conn:
+        db = connect()
+    try:
+        rows = {r["year"]: r for r in db.execute(
+            "SELECT year, entitlement_days, carryover_days, carryover_manual "
+            "FROM user_vacation_year WHERE user_id=?", (user_id,)).fetchall()}
+        overrides = {r["year"]: float(r["carryover_days"]) for r in db.execute(
+            "SELECT year, carryover_days FROM vacation_carryover_overrides WHERE user_id=?",
+            (user_id,)).fetchall()}
+        user = db.execute(
+            "SELECT tracking_start_date, vacation_carryover_exception FROM users WHERE id=?",
+            (user_id,)).fetchone()
+        exception_on = bool(user and user["vacation_carryover_exception"])
+
+        if user and user["tracking_start_date"]:
+            first_year = int(str(user["tracking_start_date"])[:4])
+        else:
+            first_absence = db.execute(
+                "SELECT MIN(a.date_from) FROM absences a JOIN absence_types t ON t.id=a.type_id "
+                "WHERE a.user_id=? AND LOWER(t.name) LIKE '%urlaub%'", (user_id,)).fetchone()[0]
+            years = list(rows) + ([int(str(first_absence)[:4])] if first_absence else [])
+            first_year = min(years) if years else None
+
+        auto_carryover = 0.0
+        if first_year is not None:
+            for y in range(first_year, year):
+                previous = _vacation_calc_year(
+                    db, user_id, y, today, rows.get(y), auto_carryover, exception_on, overrides)
+                if y == first_year and y not in rows:
+                    auto_carryover = 0.0
+                else:
+                    auto_carryover = previous["remaining_total"]
+        return _vacation_calc_year(
+            db, user_id, year, today, rows.get(year), auto_carryover, exception_on, overrides)
+    finally:
+        if _own_conn:
+            db.close()
+
+
+def _vacation_calc_year(db, user_id, year, today, row, auto_carryover, exception_on, overrides) -> dict:
+    """One year of _vacation_calc(); auto_carryover is the rest of the previous year."""
+    entitlement = float((row["entitlement_days"] if row else 0) or 0)
     if entitlement == 0.0:
-        entitlement = _get_vacation_entitlement(user_id, year)
-    carryover = float(vac.get("carryover_days", 0.0) or 0.0)
+        entitlement = _get_vacation_entitlement(user_id, year, db=db)
+    carryover_manual = bool(row and row["carryover_manual"])
+    carryover = float(row["carryover_days"] or 0) if carryover_manual else float(auto_carryover)
     deadline = datetime.date(year, 3, 31)
     deadline_iso = deadline.isoformat()
     deadline_passed = today > deadline
 
-    used_total = float(_vacation_used_days(user_id, year) or 0.0)
+    used_total = float(_vacation_used_days(user_id, year, db=db) or 0.0)
 
-    carryover_exception = _get_vacation_carryover_exception(user_id)
+    # Ausnahme nur mit Schalter UND Eintrag fuer genau dieses Jahr
+    carryover_exception = exception_on and year in overrides
 
     if carryover_exception:
-        # Exception: override amount from table, no forfeiture at 31.03.
-        override = _get_vacation_carryover_override(user_id, year)
-        effective_carryover = float(override["carryover_days"]) if override else carryover
+        effective_carryover = overrides[year]
         carryover_forfeited = 0.0
         carryover_started = 0.0
     else:
         # Standard: carryover forfeits at deadline if not started by then.
-        carryover_started = float(_vacation_used_days_started_by(user_id, year, deadline_iso) or 0.0)
+        carryover_started = float(_vacation_used_days_started_by(user_id, year, deadline_iso, db=db) or 0.0)
         if deadline_passed:
             effective_carryover = min(carryover, carryover_started)
         else:
@@ -1585,6 +1582,8 @@ def _vacation_calc(user_id: int, year: int) -> dict:
     return {
         "entitlement": entitlement,
         "carryover": carryover,
+        "carryover_manual": carryover_manual,
+        "carryover_auto": float(auto_carryover),
         "effective_carryover": effective_carryover,
         "carryover_forfeited": carryover_forfeited,
         "carryover_started": carryover_started,
@@ -1594,7 +1593,7 @@ def _vacation_calc(user_id: int, year: int) -> dict:
         "remaining_total": remaining_total,
         "deadline": deadline_iso,
         "deadline_passed": deadline_passed,
-        "carryover_exception": bool(carryover_exception),
+        "carryover_exception": carryover_exception,
         "carryover_exception_days": effective_carryover if carryover_exception else 0.0,
     }
 
@@ -3123,7 +3122,7 @@ def _get_user_holiday_region(user_id=None, db=None) -> str:
 
 
 def _is_holiday(iso_day: str, user_id=None, db=None) -> bool:
-    if paid_free_days(user_id, iso_day, iso_day):
+    if paid_free_days(user_id, iso_day, iso_day, db=db):
         return True
     try:
         region = _get_user_holiday_region(user_id, db=db)
