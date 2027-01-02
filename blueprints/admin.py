@@ -1236,7 +1236,7 @@ def admin_users_edit(user_id: int):
     _ex_db = connect()
     _ex_row = _ex_db.execute(
         "SELECT overtime_limit_plus, overtime_limit_minus, "
-        "vacation_carryover_exception, end_date, balance_rollover FROM users WHERE id=?", (user_id,)
+        "end_date, balance_rollover FROM users WHERE id=?", (user_id,)
     ).fetchone()
     # Active schedule for inline edit
     _act_sched = _ex_db.execute(
@@ -1246,7 +1246,6 @@ def admin_users_edit(user_id: int):
     _ex_db.close()
     _ot_plus      = str(_ex_row["overtime_limit_plus"]  or "") if _ex_row else ""
     _ot_minus     = str(_ex_row["overtime_limit_minus"] or "") if _ex_row else ""
-    _co_exc       = str(_ex_row["vacation_carryover_exception"] or "") if _ex_row else ""
     _end_date_val = str(_ex_row["end_date"] or "") if _ex_row else ""
     _rollover_val = str(_ex_row["balance_rollover"] or "manual") if _ex_row else "manual"
     _act_sched_id  = _act_sched["id"]  if _act_sched else None
@@ -1254,6 +1253,7 @@ def admin_users_edit(user_id: int):
 
     # Vacation summary
     _vc = _vacation_calc(user_id, cur_year)
+    _co_value = _vc["carryover"] if _vc["carryover_manual"] else ""
     _vac_html = (
         f"<div style='display:flex;gap:20px;flex-wrap:wrap;font-size:13px;margin-bottom:10px;'>"
         f"<span><b>{t('settings.vac_entitlement')}:</b> {_vc['entitlement']} Tage</span>"
@@ -1667,15 +1667,17 @@ def admin_users_edit(user_id: int):
           <input type="hidden" name="_section" value="carryover">
           <div style="display:flex;gap:8px;align-items:flex-end;flex-wrap:wrap;">
             <div>
-              <label style="font-size:12px;color:var(--mu);">{t('admin.carryover_days')}</label>
-              <input type="number" name="vacation_carryover_exception"
-                     value="{_co_exc}"
-                     placeholder="{t('admin.system_default')}"
-                     style="display:block;margin-top:4px;width:100px;" step="0.5" min="0">
+              <label style="font-size:12px;color:var(--mu);">{t('admin.carryover_days')} {cur_year}</label>
+              <input type="hidden" name="year" value="{cur_year}">
+              <input type="number" name="carryover_days"
+                     value="{_co_value}"
+                     placeholder="{t('settings.vac_carryover_auto')}: {_vc['carryover_auto']:.1f}"
+                     style="display:block;margin-top:4px;width:150px;" step="0.5" min="0">
             </div>
             <button class="btn primary btn-sm" type="submit">{t('btn.save')}</button>
             <a class="btn btn-sm" href="/admin/users/{user_id}/vacation-carryover">{t('admin.carryover_manage_btn')}</a>
           </div>
+          <div class="small" style="color:var(--mu);margin-top:4px;">{t('admin.carryover_auto_hint')}</div>
         </form>
       </div>
     </div>
@@ -1785,21 +1787,18 @@ def admin_users_edit_post(user_id: int):
         db.close()
         return redirect(f"/admin/users/{user_id}/edit#schedule")
 
-    # Vacation carryover exception (via _section=carryover)
+    # Urlaubsuebertrag eines Jahres (via _section=carryover); Ausnahme-Schalter bleibt unberuehrt
     if _sec == "carryover":
-        co_val = request.form.get("vacation_carryover_exception", "").strip()
+        from app import _parse_carryover_field, _set_vacation_carryover, _KEEP_CARRYOVER
         try:
-            co_num = float(co_val) if co_val else 0
+            year = int(request.form.get("year") or datetime.date.today().year)
+            value = _parse_carryover_field(request.form)
         except ValueError:
-            co_num = 0
-        db = connect()
-        db.execute(
-            "UPDATE users SET vacation_carryover_exception=?, updated_at=datetime('now') WHERE id=?",
-            (co_num, user_id)
-        )
-        db.commit()
-        db.close()
-        add_flash(t("admin.user_saved"), "success")
+            add_flash(t("flash.error.invalid_carryover"), "error")
+            return redirect(f"/admin/users/{user_id}/edit#vacation")
+        if value is not _KEEP_CARRYOVER:
+            _set_vacation_carryover(user_id, year, value)
+            add_flash(t("admin.user_saved"), "success")
         return redirect(f"/admin/users/{user_id}/edit#vacation")
 
     is_active = (request.form.get("is_active") or "0") == "1"

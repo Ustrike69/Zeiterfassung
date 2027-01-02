@@ -40,7 +40,7 @@ from blueprints.ai_assistant import ai_assistant_bp
 from blueprints.passkeys import passkeys_bp
 
 
-APP_VERSION = "v3.1.7.dev1"
+APP_VERSION = "v3.1.7"
 
 IS_DEV = os.environ.get("ZEITERFASSUNG_DEV_MODE") == "1"
 if IS_DEV:
@@ -1295,6 +1295,28 @@ def _set_vacation_year(user_id: int, year: int, entitlement_days: float, carryov
         db.close()
 
 
+def _set_vacation_carryover(user_id: int, year: int, carryover_days: "float | None") -> None:
+    """Nur den Uebertrag setzen; der gespeicherte Anspruch bleibt.
+    Zahl = manuell (auch 0). None = wieder automatisch, legt keine Zeile an."""
+    db = connect()
+    try:
+        if carryover_days is None:
+            db.execute(
+                "UPDATE user_vacation_year SET carryover_days=0, carryover_manual=0, updated_at=datetime('now') "
+                "WHERE user_id=? AND year=?", (int(user_id), int(year)))
+        else:
+            # entitlement_days=0 bedeutet: Anspruch wie bisher aus Vorgabe/Standard
+            db.execute(
+                "INSERT INTO user_vacation_year(user_id, year, entitlement_days, carryover_days, carryover_manual, updated_at) "
+                "VALUES(?,?,0,?,1,datetime('now')) "
+                "ON CONFLICT(user_id, year) DO UPDATE SET carryover_days=excluded.carryover_days, "
+                "carryover_manual=1, updated_at=datetime('now')",
+                (int(user_id), int(year), float(carryover_days)))
+        db.commit()
+    finally:
+        db.close()
+
+
 def _parse_carryover_field(form, allowed: bool = True):
     """Formularfeld carryover_days: fehlt/ohne Recht = unveraendert, leer = automatisch."""
     raw = form.get("carryover_days")
@@ -1503,7 +1525,7 @@ def _vacation_calc(user_id: int, year: int, today: "datetime.date | None" = None
     Ohne manuellen Wert ist der Uebertrag der Rest des Vorjahres. Er wird bei jedem
     Aufruf vom ersten Jahr (tracking_start_date, sonst erstes Jahr mit Daten) aufwaerts
     berechnet und nirgends gespeichert. Aus dem ersten Jahr wird nur uebertragen,
-    wenn dafuer eine Zeile in user_vacation_year existiert.
+    wenn dafuer ein Anspruch in user_vacation_year gespeichert ist.
     """
     today = today or datetime.date.today()
     _own_conn = db is None
@@ -1535,7 +1557,7 @@ def _vacation_calc(user_id: int, year: int, today: "datetime.date | None" = None
             for y in range(first_year, year):
                 previous = _vacation_calc_year(
                     db, user_id, y, today, rows.get(y), auto_carryover, exception_on, overrides)
-                if y == first_year and y not in rows:
+                if y == first_year and not (y in rows and rows[y]["entitlement_days"]):
                     auto_carryover = 0.0
                 else:
                     auto_carryover = previous["remaining_total"]

@@ -455,6 +455,75 @@ try:
     check("l) Backup ohne carryover_manual gilt als manuell",
           [x[2] for x in stored(target2)] == [1, 1, 1])
 
+    u = vac_user('v_n', carry=5, taken=20, exc_years=())
+    check("n) in 2026 verfallener Übertrag fließt nicht nach 2027",
+          calc(u, 2026, today=JAN)["carryover_forfeited"] == 5 and calc(u, 2027, today=JAN)["carryover"] == 4)
+
+    def add_half_day(uid, day):
+        sql("INSERT INTO absences (user_id, type_id, date_from, date_to, is_half_day) "
+            "SELECT ?, id, ?, ?, 1 FROM absence_types WHERE name='Urlaub'", uid, day, day)
+
+    u = vac_user('v_o', taken=22, exc_years=())
+    add_half_day(u, '2026-02-02')
+    add_half_day(u, '2026-09-01')
+    r26 = calc(u, 2026, today=JAN)
+    check("o) halber Tag zählt 0,5", r26["used_total"] == 23 and r26["carryover_started"] == 0.5)
+    r = calc(u, 2027, today=JAN)
+    # 24 Anspruch + 0,5 angetretener Übertrag - 23 genommen
+    check("o) halber Tag im Übertrag", r["carryover"] == 1.5)
+    add_half_day(u, '2027-03-01')
+    r = calc(u, 2027, today=APR)
+    check("o) halber Tag bis 31.03. angetreten",
+          r["effective_carryover"] == 0.5 and r["used_total"] == 0.5 and r["remaining_total"] == 24)
+
+    u = vac_user('v_p', taken=0, exc_years=(), start='2027-03-01', row=False)
+    check("p) Start im laufenden Jahr: Übertrag 0", calc(u, 2027, today=APR)["carryover"] == 0)
+
+    # ── Feld "Übertragstage" in der Benutzerbearbeitung ──
+    zapp._bootstrap_done = True
+    zapp.app.config["TESTING"] = True
+    admin = vac_user('v_admin', taken=0, exc_years=())
+    sql("UPDATE users SET is_admin=1, admin_role='sysadmin' WHERE id=?", admin)
+    client = zapp.app.test_client()
+    with client.session_transaction() as se:
+        se["user_id"] = admin
+    year = dt.date.today().year
+
+    def one(statement, *args):
+        db = fresh_db()
+        row = db.execute(statement, args).fetchone()
+        db.close()
+        return tuple(row) if row else None
+
+    def state(uid):
+        return (one("SELECT entitlement_days, carryover_days, carryover_manual FROM user_vacation_year "
+                    "WHERE user_id=? AND year=?", uid, year),
+                one("SELECT vacation_carryover_exception FROM users WHERE id=?", uid)[0])
+
+    def submit(uid, value):
+        client.post(f"/admin/users/{uid}/edit",
+                    data={"_section": "carryover", "year": str(year), "carryover_days": value})
+        return state(uid)
+
+    u = vac_user('v_q', exc_years=(2026,))
+    zapp._set_vacation_year(u, year, 26)
+    check("q) Zahl: manuell, Anspruch und Ausnahme-Schalter unverändert", submit(u, "3") == ((26.0, 3.0, 1), 1))
+    check("q) 0: manuelle 0", submit(u, "0") == ((26.0, 0.0, 1), 1))
+    check("q) leer: wieder automatisch", submit(u, "") == ((26.0, 0.0, 0), 1))
+    check("q) ungültige Eingabe ändert nichts", submit(u, "-1") == ((26.0, 0.0, 0), 1))
+    u = vac_user('v_r', exc_years=())
+    check("r) leer ohne Jahreszeile: keine Zeile, Schalter aus", submit(u, "") == (None, 0))
+    check("r) Zahl ohne Jahreszeile: Anspruch bleibt Vorgabe",
+          submit(u, "4") == ((0.0, 4.0, 1), 0) and calc(u, year)["entitlement"] == 24)
+    u = vac_user('v_s', taken=0, exc_years=(), start=f'{year - 1}-08-01', row=False)
+    zapp._set_vacation_carryover(u, year - 1, 0)
+    check("s) Startjahr: nur Übertrag gespeichert zählt nicht als Anspruch",
+          calc(u, year, today=dt.date(year, 1, 2))["carryover"] == 0)
+    page = client.get(f"/admin/users/{u}/edit").get_data(as_text=True)
+    check("t) Formular: Feld carryover_days mit Hilfetext",
+          'name="carryover_days"' in page and "Leer lassen = automatisch (Rest des Vorjahres)" in page
+          and 'name="vacation_carryover_exception"' not in page)
+
     main_db = zdb.DB_FILENAME
     legacy = main_db + ".legacy"
     zdb.DB_FILENAME = legacy
@@ -467,6 +536,9 @@ try:
         zdb.ensure_vacation_year_schema()
         check("m) Migration: Bestand = manuell, nur einmalig",
               [x[2] for x in stored(1)] == [1, 0])
+        before = stored(1)
+        zdb.ensure_vacation_year_schema()
+        check("m) Migration idempotent: gleicher Zustand", stored(1) == before)
     finally:
         zdb.DB_FILENAME = main_db
         for suffix in ("", "-wal", "-shm"):
